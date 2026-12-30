@@ -1,16 +1,21 @@
 import { common } from '@kit.AbilityKit'
+import { KeyboardAvoidMode } from '@kit.ArkUI'
 import { Store } from '../data/Store'
 import { chooseBook, saveFile } from '../data/Documents'
 import { Details } from '../components/Details'
 import { Editor } from '../components/Editor'
+import { Settings, AboutDayvided } from '../components/Settings'
 import { iconFor } from '../components/Icons'
+import { FeedBars } from '../model/FeedBars'
 import { Item, View, Cost, FILTERS, SORTS, localDate, copyItem, csv, encode, money, nextId, prepare } from '../model/Ledger'
 
-enum Screen {
+enum LedgerPage {
   Home,
   Detail,
   Edit,
-  Data
+  Data,
+  Settings,
+  About
 }
 
 @Entry
@@ -21,7 +26,13 @@ struct Index {
   private original: Item = new Item()
   private timer: number = -1
   private creating: boolean = false
-  @State private screen: Screen = Screen.Home
+  private dataOrigin: LedgerPage = LedgerPage.Home
+  private feed: ListScroller = new ListScroller()
+  private bars: FeedBars = new FeedBars()
+  @State private barsHidden: boolean = false
+  @State private pastIntro: boolean = false
+  @State private searching: boolean = false
+  @State private screen: LedgerPage = LedgerPage.Home
   @State private day: string = localDate()
   @State private busy: boolean = false
   @State private failure: string = ''
@@ -50,6 +61,7 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)
     this.start()
     this.timer = setInterval(() => this.checkDay(), 30000)
   }
@@ -108,20 +120,24 @@ struct Index {
     if (this.busy) {
       return
     }
-    if (this.screen === Screen.Edit) {
-      const previous = this.creating ? Screen.Home : Screen.Detail
+    if (this.screen === LedgerPage.Edit) {
+      const previous = this.creating ? LedgerPage.Home : LedgerPage.Detail
       if (JSON.stringify(this.draft) !== JSON.stringify(this.original)) {
         this.confirm('放弃修改？', '退出后将丢失本次未保存的更改。', '放弃', () => this.screen = previous)
         return
       }
       this.screen = previous
+    } else if (this.screen === LedgerPage.Data) {
+      this.screen = this.dataOrigin
+    } else if (this.screen === LedgerPage.About) {
+      this.screen = LedgerPage.Settings
     } else {
-      this.screen = Screen.Home
+      this.screen = LedgerPage.Home
     }
   }
 
   onBackPress(): boolean {
-    if (this.screen === Screen.Home && !this.busy) {
+    if (this.screen === LedgerPage.Home && !this.busy) {
       return false
     }
     this.back()
@@ -139,7 +155,7 @@ struct Index {
       return
     }
     this.draft = copyItem(this.original)
-    this.screen = Screen.Edit
+    this.screen = LedgerPage.Edit
   }
 
   private async save(): Promise<void> {
@@ -151,7 +167,7 @@ struct Index {
       const item = prepare(this.draft, this.original, localDate())
       await this.store.save(item)
       this.selected = new Cost(item, localDate())
-      this.screen = Screen.Detail
+      this.screen = LedgerPage.Detail
       await this.reload()
       if (!this.view.rows.some((row: Cost) => row.item.id === item.id)) {
         this.reset()
@@ -170,7 +186,7 @@ struct Index {
     this.busy = true
     try {
       await this.store.remove(id)
-      this.screen = Screen.Home
+      this.screen = LedgerPage.Home
       this.selected = undefined
       await this.reload()
     } catch {
@@ -241,7 +257,7 @@ struct Index {
     try {
       await this.store.replace(incoming)
       this.selected = undefined
-      this.screen = Screen.Home
+      this.screen = LedgerPage.Home
       await this.reload()
       this.reset()
       if (!this.failure) {
@@ -267,25 +283,115 @@ struct Index {
     })
   }
 
+  private openData(): void {
+    this.dataOrigin = this.screen
+    this.screen = LedgerPage.Data
+  }
+
+  private showHomeBars(): void {
+    this.bars.reset()
+    this.barsHidden = false
+    this.pastIntro = false
+  }
+
+  private toTop(): void {
+    this.feed.scrollToIndex(0, true, ScrollAlign.START)
+  }
+
+  private pageTitle(): string {
+    if (this.screen === LedgerPage.About) {
+      return '关于物有时'
+    }
+    if (this.screen === LedgerPage.Data) {
+      return '数据管理'
+    }
+    if (this.screen === LedgerPage.Detail) {
+      return '物品详情'
+    }
+    return this.creating ? '添加物品' : '编辑物品'
+  }
+
+  @Builder
+  navItem(page: LedgerPage, label: string, icon: Resource) {
+    Row({ space: 8 }) {
+      Image(icon).width(21).height(21)
+        .opacity(this.screen === page ? 1 : 0.72)
+      Text(label).fontSize(15).fontWeight(this.screen === page ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.screen === page ? $r('app.color.primary') : $r('app.color.muted'))
+    }.layoutWeight(1).height(44).justifyContent(FlexAlign.Center).borderRadius(22)
+      .backgroundColor(this.screen === page ? $r('app.color.tint') : Color.Transparent)
+      .accessibilityGroup(true).accessibilityText(label + (this.screen === page ? '，已选中' : ''))
+      .onClick(() => {
+        if (this.screen !== page) {
+          this.screen = page
+        } else if (page === LedgerPage.Home) {
+          this.toTop()
+        }
+      })
+  }
+
+  private navigationHidden(): boolean {
+    return this.screen === LedgerPage.Home && (this.barsHidden || this.searching)
+  }
+
+  @Builder
+  navigation() {
+    Row({ space: 4 }) {
+      this.navItem(LedgerPage.Home, '首页', $r('app.media.ui_home'))
+      this.navItem(LedgerPage.Settings, '设置', $r('app.media.ui_settings'))
+    }.width(224).constraintSize({ maxWidth: '94%' }).padding(5).borderRadius(28)
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+      .border({ width: 0.8, color: '#40FFFFFF' })
+      .shadow({ radius: 18, color: '#28051719', offsetY: 5 })
+      .margin({ bottom: 12 })
+      .translate({ y: this.navigationHidden() ? 86 : 0 }).opacity(this.navigationHidden() ? 0 : 1)
+      .animation({ duration: 210, curve: Curve.EaseOut })
+      .hitTestBehavior(this.navigationHidden() ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.navigationHidden() ? 'no-hide-descendants' : 'auto')
+      .enabled(!this.busy)
+  }
+
+  private compactHeaderHidden(): boolean {
+    return !this.pastIntro || this.barsHidden || this.searching
+  }
+
+  @Builder
+  compactHeader() {
+    Row({ space: 8 }) {
+      Image($r('app.media.app_icon')).height(28).width(28).borderRadius(9)
+      Text($r('app.string.app_name')).fontSize(18).fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.ink')).layoutWeight(1)
+      Text('回到顶部 ↑').fontColor($r('app.color.primary')).fontSize(14)
+    }.width('100%').height(48).padding({ left: 14, right: 16 }).borderRadius(18)
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+      .shadow({ radius: 10, color: '#1C051719', offsetY: 3 })
+      .margin({ top: 6 }).translate({ y: this.compactHeaderHidden() ? -70 : 0 }).opacity(this.compactHeaderHidden() ? 0 : 1)
+      .animation({ duration: 180, curve: Curve.EaseOut })
+      .hitTestBehavior(this.compactHeaderHidden() ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityGroup(true).accessibilityLevel(this.compactHeaderHidden() ? 'no-hide-descendants' : 'auto')
+      .onClick(() => this.toTop())
+  }
+
   @Builder
   header() {
     Row({ space: 8 }) {
-      if (this.screen === Screen.Home) {
+      if (this.screen === LedgerPage.Home) {
         Image($r('app.media.app_icon')).height(34).width(34).borderRadius(10)
         Text($r('app.string.app_name')).fontWeight(FontWeight.Bold).fontSize(25).minFontSize(16)
           .maxLines(1).fontColor($r('app.color.ink')).layoutWeight(1)
         Button('数据管理').fontColor($r('app.color.primary')).fontSize(14).backgroundColor(Color.Transparent)
-          .onClick(() => this.screen = Screen.Data)
+          .onClick(() => this.openData())
+      } else if (this.screen === LedgerPage.Settings) {
+        Text('设置').fontSize(25).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).layoutWeight(1)
       } else {
         Button('‹ 返回').fontColor($r('app.color.primary')).fontSize(16).backgroundColor(Color.Transparent)
           .padding({ left: 0, right: 6 }).onClick(() => this.back())
-        Text(this.screen === Screen.Data ? '数据管理' : (this.screen === Screen.Detail ? '物品详情' :
-          (this.creating ? '添加物品' : '编辑物品')))
+        Text(this.pageTitle())
           .fontSize(19).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).layoutWeight(1)
-        if (this.screen === Screen.Edit || this.screen === Screen.Detail) {
-          Button(this.screen === Screen.Edit ? '保存' : '编辑').fontSize(15)
+        if (this.screen === LedgerPage.Edit || this.screen === LedgerPage.Detail) {
+          Button(this.screen === LedgerPage.Edit ? '保存' : '编辑').fontSize(15)
             .backgroundColor('#087669').fontColor(Color.White).onClick(() => {
-              if (this.screen === Screen.Edit) {
+              if (this.screen === LedgerPage.Edit) {
                 this.save()
               } else {
                 this.edit(false)
@@ -346,7 +452,7 @@ struct Index {
       }.alignItems(HorizontalAlign.End).constraintSize({ maxWidth: '38%' })
     }.padding(14).width('100%').borderRadius(18).backgroundColor($r('app.color.card')).onClick(() => {
       this.selected = row
-      this.screen = Screen.Detail
+      this.screen = LedgerPage.Detail
     })
   }
 
@@ -365,11 +471,12 @@ struct Index {
   }
 
   @Builder
-  home() {
+  homeControls() {
     Column({ space: 10 }) {
       this.overview()
       Row({ space: 6 }) {
         Search({ value: this.query, placeholder: '物品、备注或收支' }).layoutWeight(1).height(42)
+          .onEditChange((editing: boolean) => { this.searching = editing })
           .backgroundColor($r('app.color.card')).onChange((s: string) => {
             this.query = s
             this.refresh()
@@ -390,29 +497,61 @@ struct Index {
             this.refresh()
           })
       }.width('100%')
-      if (this.view.rows.length === 0) {
-        Column({ space: 12 }) {
-          Image(iconFor('default')).width(56).height(56).backgroundColor('#548D85').padding(12).borderRadius(18)
-          Text(this.items.length === 0 ? '还没有物品' : '没有符合条件的物品')
-            .fontColor($r('app.color.ink')).fontSize(18)
-          Button(this.items.length === 0 ? '导入已有账本' : '清空筛选')
-            .backgroundColor($r('app.color.tint')).fontColor($r('app.color.primary')).onClick(() => {
-              if (this.items.length === 0) {
-                this.screen = Screen.Data
-              } else {
-                this.reset()
-              }
-            })
-        }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
-      } else {
-        List({ space: 10 }) {
+    }.width('100%')
+  }
+
+  @Builder
+  emptyList() {
+    Column({ space: 12 }) {
+      Image(iconFor('default')).width(56).height(56).backgroundColor('#548D85').padding(12).borderRadius(18)
+      Text(this.items.length === 0 ? '还没有物品' : '没有符合条件的物品')
+        .fontColor($r('app.color.ink')).fontSize(18)
+      Button(this.items.length === 0 ? '导入已有账本' : '清空筛选')
+        .backgroundColor($r('app.color.tint')).fontColor($r('app.color.primary')).onClick(() => {
+          if (this.items.length === 0) {
+            this.openData()
+          } else {
+            this.reset()
+          }
+        })
+    }.width('100%').padding({ top: 40, bottom: 24 }).justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  home() {
+    Stack({ alignContent: Alignment.Top }) {
+      List({ space: 10, scroller: this.feed }) {
+        ListItem() {
+          Column() {
+            this.header()
+            this.homeControls()
+          }.width('100%')
+        }
+        if (this.view.rows.length === 0) {
+          ListItem() {
+            this.emptyList()
+          }
+        } else {
           ForEach(this.view.rows, (row: Cost) => {
             ListItem() {
               this.itemCard(row)
             }.swipeAction({ end: () => { this.swipeActions(row) } })
           }, (row: Cost) => this.day + JSON.stringify(row.item))
-        }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-      }
+        }
+      }.width('100%').height('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
+        .contentEndOffset(80)
+        .onScrollIndex((first: number) => { this.pastIntro = first > 0 })
+        .onDidScroll((delta: number, state: ScrollState) => {
+          if (state !== ScrollState.Idle && !this.searching) {
+            this.barsHidden = this.bars.scroll(delta)
+          }
+        })
+        .onReachStart(() => this.showHomeBars())
+        .onDisAppear(() => {
+          this.searching = false
+          this.showHomeBars()
+        })
+      this.compactHeader()
     }.width('100%').height('100%')
   }
 
@@ -438,40 +577,45 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).width('100%').padding(20).backgroundColor($r('app.color.card')).borderRadius(22)
         Button('导出筛选结果 · CSV（' + this.view.rows.length + ' 件）').width('100%')
           .backgroundColor($r('app.color.card')).fontColor($r('app.color.primary')).onClick(() => this.send(true))
-        Column({ space: 6 }) {
-          Text('物有时 · Dayvided').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-          Text('© 2026 ill-cypress 和贡献者 · GPL-3.0-only').fontSize(13).fontColor($r('app.color.muted'))
-          Text('https://github.com/ill-cypress/Dayvided').fontSize(13)
-            .fontColor($r('app.color.primary')).copyOption(CopyOptions.LocalDevice)
-        }.padding(8).width('100%')
       }.width('100%').padding({ bottom: 24 })
-    }.width('100%').height('100%')
+    }.width('100%').height('100%').align(Alignment.Top)
   }
 
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.Bottom }) {
       Column() {
         if (this.failure) {
           Text(this.failure).fontColor($r('app.color.danger')).margin(20)
           Button('重新打开').backgroundColor('#087669').onClick(() => this.start())
         } else {
-          this.header()
+          if (this.screen !== LedgerPage.Home) {
+            this.header()
+          }
           Column() {
-            if (this.screen === Screen.Home) {
+            if (this.screen === LedgerPage.Home) {
               this.home()
-            } else if (this.screen === Screen.Data) {
+            } else if (this.screen === LedgerPage.Settings) {
+              Settings({ count: this.items.length, onData: () => this.openData(),
+                onAbout: () => this.screen = LedgerPage.About })
+            } else if (this.screen === LedgerPage.About) {
+              AboutDayvided()
+            } else if (this.screen === LedgerPage.Data) {
               this.dataPage()
-            } else if (this.screen === Screen.Edit) {
+            } else if (this.screen === LedgerPage.Edit) {
               Editor({ draft: $draft, original: this.original, firstEntryId: nextId(this.items, true) })
             } else if (this.selected) {
               Details({ row: this.selected, onRemove: () => this.askRemove() })
             }
           }.layoutWeight(1).width('100%')
         }
-      }.width('100%').height('100%').padding({ left: 16, right: 16, bottom: 10 })
+      }.width('100%').height('100%').padding({ left: 16, right: 16, bottom: this.screen === LedgerPage.Home ? 0 : 10 })
         .backgroundColor($r('app.color.paper')).enabled(!this.busy)
+      if (!this.failure && (this.screen === LedgerPage.Home || this.screen === LedgerPage.Settings)) {
+        this.navigation()
+      }
       if (this.busy) {
-        LoadingProgress().width(44).height(44).color($r('app.color.primary'))
+        LoadingProgress().width(44).height(44).color($r('app.color.primary')).align(Alignment.Center)
+          .position({ x: '50%', y: '50%' }).markAnchor({ x: 22, y: 22 })
       }
     }.width('100%').height('100%')
   }

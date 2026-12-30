@@ -84,6 +84,6 @@ export struct Details {
         Button('删除物品').fontColor($r('app.color.danger')).backgroundColor(Color.Transparent)
           .onClick(() => this.onRemove())
       }.padding({ bottom: 28 }).width('100%')
-    }.width('100%').height('100%').scrollBar(BarState.Off)
+    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
   }
 }

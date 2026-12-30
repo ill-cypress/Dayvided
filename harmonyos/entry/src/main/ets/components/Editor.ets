@@ -167,6 +167,6 @@ export struct Editor {
             .onClick(() => this.add())
         }
       }.padding({ bottom: 32 }).width('100%')
-    }.width('100%').height('100%').scrollBar(BarState.Off)
+    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
   }
 }

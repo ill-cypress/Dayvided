@@ -38,6 +38,17 @@ test('decimal input, legacy precision, leap day, retirement and negative costs',
   assert.equal(ledger.inputAmount('.5'), '0.5')
 })
 
+test('editor identifies missing fields in order and accepts a free item', () => {
+  const draft = { ...sample(), name: ' ', price: '', additional_entries: [] }
+  assert.throws(() => prepare(draft, sample(), today), /物品名称/)
+  draft.name = 'test'
+  assert.throws(() => prepare(draft, sample(), today), /购买价格/)
+  draft.price = '0'
+  assert.equal(prepare(draft, sample(), today).price, '0')
+  draft.additional_entries.push(new Entry())
+  assert.throws(() => prepare(draft, sample(), today), /收支名称和金额/)
+})
+
 test('target uses unrounded costs', () => {
   const row = new Cost({ ...sample(), additional_entries: [], price: '10.01', buy_date: '2024-02-28' }, '2024-02-28')
   assert.equal(row.target('5', '2024-02-28'), '2024-03-02')

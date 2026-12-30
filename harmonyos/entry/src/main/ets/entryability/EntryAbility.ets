@@ -1,10 +1,15 @@
-import { ConfigurationConstant, UIAbility } from '@kit.AbilityKit'
+import { UIAbility } from '@kit.AbilityKit'
+import { applyAppearance, readAppearance } from '../data/Appearance'
 import { window } from '@kit.ArkUI'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 
 export default class EntryAbility extends UIAbility {
   onCreate(): void {
-    this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET)
+    try {
+      applyAppearance(this.context, readAppearance(this.context))
+    } catch {
+      hilog.warn(0x0000, 'Dayvided', '启动时无法应用外观设置')
+    }
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {

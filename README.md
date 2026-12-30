@@ -5,7 +5,7 @@
 | 平台 | 当前状态 |
 | --- | --- |
 | [Windows](desktop/) | 可从源码运行或自行打包，已通过桌面测试 |
-| [HarmonyOS](harmonyos/) | 已公开原生源码，**待 DevEco Studio 编译、签名及真机验证**，暂无可安装的 HAP |
+| [HarmonyOS](harmonyos/) | 已在 nova 12 Pro 上完成调试签名和基础功能验证，安装需自行编译签名 |
 
 ![物有时主界面，使用演示数据](docs/overview.png)
 
@@ -62,11 +62,13 @@ Windows 会在数据目录中创建「物有时_导入前」数据库备份。�
 
 ## 鸿蒙手机版
 
-原生 ArkTS / ArkUI 工程位于 [harmonyos/](harmonyos/)。目标设备为 HarmonyOS 7.0.130 正式版手机。代码已进行本地逻辑测试，尚未在 DevEco Studio 编译、签名或真机验证。
+原生 ArkTS / ArkUI 工程位于 [harmonyos/](harmonyos/)。在 nova 12 Pro（HarmonyOS 7）上已验证新增与编辑物品、附加收支中的收入抵扣、筛选、从 Windows 导入完整账本及重启后读取数据。
+
+底部导航可切换「首页」和「设置」。在「设置」中可选择跟随系统、浅色或深色，管理账本、查看版本或前往 GitHub 反馈问题。公开反馈时请勿附上账本或包含个人信息的截图。
 
 用 DevEco Studio 直接打开 `harmonyos/`，等待同步并按提示配置 SDK，选择 `entry` 模块。工程暂以 API 20 为目标、API 12 为最低版本。调试时在 Project Structure 的 Signing Configs 中配置本地签名，再选择设备运行。签名材料和包含凭据的本地配置不可提交。
 
-首次真机验证请用测试数据检查启动、深浅色、滑动编辑、日历、键盘避让、退役、试算、系统文件选择、导入取消和备份恢复。再将手机导出的账本传回独立的 Windows 测试数据目录，核对收支和统计。
+进一步测试时，建议在独立的测试账本中检查日历、退役、试算、导入取消和备份恢复。可将手机导出的账本传回独立的 Windows 测试数据目录，核对收支和统计。
 
 ## 开发与验证
 
@@ -96,7 +98,7 @@ node --test harmonyos/tests/*.test.mjs
 | `desktop/dayvided/` | Windows 界面、计算模型、SQLite、CSV、备份与跨端文件 |
 | `harmonyos/entry/src/main/ets/model/` | 鸿蒙的金额、日期、筛选、排序、试算与交换格式校验 |
 | `harmonyos/entry/src/main/ets/data/` | 手机 RDB 读写、导入事务与系统文件选择 |
-| `harmonyos/entry/src/main/ets/pages/`、`components/` | ArkUI 首页、详情、编辑和数据管理 |
+| `harmonyos/entry/src/main/ets/pages/`、`components/` | ArkUI 首页、详情、编辑、数据管理、设置和关于 |
 | `shared/` | 两端通用图标源文件、账本规范 |
 | `tools/generate_icons.py` | 在 24 单位网格上生成 30 类物品图标与默认图标 |
 

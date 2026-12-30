@@ -76,7 +76,7 @@ export class Store {
       db.commit()
     } catch (error) {
       db.rollBack()
-      throw error
+      throw error as Error
     }
   }
 }

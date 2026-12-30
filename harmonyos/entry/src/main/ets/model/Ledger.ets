@@ -191,10 +191,19 @@ export function nextId(items: Item[], entry: boolean): number {
 export function prepare(draft: Item, original: Item, today: string): Item {
   const item = copyItem(draft)
   item.name = item.name.trim()
+  if (!item.name) {
+    throw new Error('请填写物品名称')
+  }
+  if (!item.price.trim()) {
+    throw new Error('请填写购买价格，赠品可填 0')
+  }
   item.price = inputAmount(item.price, original.price)
   for (const entry of item.additional_entries) {
     const prev = original.additional_entries.find((e: Entry) => e.id === entry.id)
     entry.name = entry.name.trim()
+    if (!entry.name || !entry.amount.trim()) {
+      throw new Error('请填写收支名称和金额，或移除空白明细')
+    }
     entry.amount = inputAmount(entry.amount, prev ? prev.amount : '')
   }
   validate([item], today)
