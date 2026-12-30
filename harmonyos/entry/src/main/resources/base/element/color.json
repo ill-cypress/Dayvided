@@ -1,0 +1,40 @@
+{
+  "color": [
+    {
+      "name": "paper",
+      "value": "#F2F6F5"
+    },
+    {
+      "name": "card",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "ink",
+      "value": "#162F30"
+    },
+    {
+      "name": "muted",
+      "value": "#576F70"
+    },
+    {
+      "name": "primary",
+      "value": "#087669"
+    },
+    {
+      "name": "tint",
+      "value": "#DFF4EF"
+    },
+    {
+      "name": "danger",
+      "value": "#B93B3B"
+    },
+    {
+      "name": "line",
+      "value": "#E5EEEC"
+    },
+    {
+      "name": "hero",
+      "value": "#075A52"
+    }
+  ]
+}

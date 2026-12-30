@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / "guiwu" / "assets" / "icons"
+DEST = ROOT / "shared" / "assets" / "icons"
 GRID = 24
 SCALE = 32
 STROKE = 1.75

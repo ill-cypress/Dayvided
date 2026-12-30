@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "物有时跨端账本 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "items"
+  ],
+  "properties": {
+    "format": {
+      "enum": ["dayvided", "guiwu"]
+    },
+    "version": {
+      "const": 1
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "day": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "amount": {
+      "type": "string",
+      "pattern": "^[0-9]{1,12}(\\.[0-9]{1,18})?$"
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "image_type",
+        "price",
+        "buy_date",
+        "retire_date",
+        "notes",
+        "created_at",
+        "additional_entries"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1
+        },
+        "image_type": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "price": {
+          "$ref": "#/$defs/amount"
+        },
+        "buy_date": {
+          "$ref": "#/$defs/day"
+        },
+        "retire_date": {
+          "oneOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/day"
+            }
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "created_at": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "additional_entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "item_id",
+        "name",
+        "type",
+        "amount",
+        "date",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "item_id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "收入",
+            "支出"
+          ]
+        },
+        "amount": {
+          "$ref": "#/$defs/amount"
+        },
+        "date": {
+          "$ref": "#/$defs/day"
+        },
+        "created_at": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      }
+    }
+  }
+}

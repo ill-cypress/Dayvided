@@ -1,12 +1,25 @@
-# 归物本 · Guiwu Cost Journal
+# 物有时 · Dayvided
 
-记录购买、维修和转卖，看看一件物品每天实际花了多少钱。Windows 本地桌面应用，无需账户或网络，数据保存在 SQLite。
+记录购买、维修和转卖，看看一件物品每天实际花了多少钱。Windows 和 HarmonyOS 两端均离线记账，通过文件手动转移完整账本。
 
-![归物本主界面，使用演示数据](docs/overview.png)
+| 平台 | 当前状态 |
+| --- | --- |
+| [Windows](desktop/) | 可从源码运行或自行打包，已通过桌面测试 |
+| [HarmonyOS](harmonyos/) | 已公开原生源码，**待 DevEco Studio 编译、签名及真机验证**，暂无可安装的 HAP |
 
-## 直接使用
+![物有时主界面，使用演示数据](docs/overview.png)
 
-双击 `dist\GuiwuCostJournal.exe` 即可运行。更新后沿用原有数据库和窗口设置。可在「数据管理」里备份完整账本。
+## 两端互传
+
+1. 在持有最新数据的一端，打开「数据管理」，选择导出跨端账本或完整账本（JSON）。
+2. 将生成的 `*.dayvided.json` 文件传到另一台设备。文件含明文个人数据，请妥善保管。
+3. 在另一端的「数据管理」中选择导入，核对物品和收支笔数。确认后**整本替换**，两端独立修改的内容不会自动合并。空账本也会替换全部记录。
+
+Windows 会在数据目录中创建「物有时_导入前」数据库备份。手机可在「数据管理」中恢复最近一次导入前的账本。卸载手机应用前请导出文件。CSV 只用于查看筛选结果，`.db` 用于桌面端本机备份。详见[交换格式](shared/schema/README.md)。
+
+## Windows 桌面版
+
+从源码获取项目后，可按下方「开发与验证」运行或打包。打包后双击 `dist\Dayvided.exe` 即可运行。更新后沿用原有数据库和窗口设置。可在「数据管理」里备份完整账本。
 
 - **查找物品**　按名称、图标类别、购买日期、备注或附加项名称搜索。多个关键词用空格分隔，全部匹配才会显示。可再按现役或退役筛选。
 - **排序**　点击对应列名，或从排序菜单选择购买时间、购买价格、使用天数、日均成本、净成本、物品名称。再次点击切换升降序。
@@ -33,17 +46,27 @@
 
 新录入的金额支持零元及最多两位小数。旧版已存的更高精度金额原样载入。计算使用十进制，显示金额按四舍五入保留两位。SQLite 仍使用旧表的 REAL 字段，便于两个版本读取。
 
-## 数据位置和恢复
+## Windows 数据位置和恢复
 
 | 启动方式 | 默认数据目录 |
 | --- | --- |
-| 打包版 | `%USERPROFILE%\.GuiwuCostJournal` |
-| 源码版 | 项目根目录 |
-| 设置了环境变量 `GUIWU_DATA_DIR` | 指定目录，优先级最高 |
+| 打包版 | `%USERPROFILE%\.Dayvided` |
+| 源码版 | 仓库根目录（`desktop/` 的上一级，沿用原位置） |
+| 设置了环境变量 `DAYVIDED_DATA_DIR` | 指定目录，优先级最高 |
 
-目录中的 `guiwu.db` 包含所有物品和附加项，`.window_state.json` 记录窗口位置、大小、缩放及筛选排序。源码和打包程序的账本默认各自独立，不会自动合并数据。
+新建账本使用 `dayvided.db`，`.window_state.json` 记录窗口位置、大小、缩放及筛选排序。源码和打包程序的账本默认各自独立，不会自动合并数据。
 
-**恢复备份**　通过「数据管理 → 打开数据目录」定位当前账本，退出所有归物本窗口。先把当前 `guiwu.db` 另存保留，再将备份复制到该目录并命名为 `guiwu.db`。重新启动核对记录。备份与 CSV 都包含个人信息，请妥善保管。
+**旧版兼容**　未创建新账本时，程序会沿用同目录的 `guiwu.db`，打包版也会识别 `%USERPROFILE%\.GuiwuCostJournal\guiwu.db`。旧环境变量 `GUIWU_DATA_DIR` 仍可使用。两端均可导入旧版 `*.guiwu.json`。
+
+**恢复备份**　通过「数据管理 → 打开数据目录」定位当前账本，退出所有物有时窗口。先把当前数据库另存保留，再将备份复制到该目录并沿用当前数据库文件名。重新启动核对记录。备份与 CSV 都包含个人信息，请妥善保管。
+
+## 鸿蒙手机版
+
+原生 ArkTS / ArkUI 工程位于 [harmonyos/](harmonyos/)。目标设备为 HarmonyOS 7.0.130 正式版手机。代码已进行本地逻辑测试，尚未在 DevEco Studio 编译、签名或真机验证。
+
+用 DevEco Studio 直接打开 `harmonyos/`，等待同步并按提示配置 SDK，选择 `entry` 模块。工程暂以 API 20 为目标、API 12 为最低版本。调试时在 Project Structure 的 Signing Configs 中配置本地签名，再选择设备运行。签名材料和包含凭据的本地配置不可提交。
+
+首次真机验证请用测试数据检查启动、深浅色、滑动编辑、日历、键盘避让、退役、试算、系统文件选择、导入取消和备份恢复。再将手机导出的账本传回独立的 Windows 测试数据目录，核对收支和统计。
 
 ## 开发与验证
 
@@ -51,30 +74,42 @@
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m guiwu
+.\.venv\Scripts\python.exe -m pip install -r desktop\requirements.txt
+Push-Location desktop
+..\.venv\Scripts\python.exe -m dayvided
+Pop-Location
 ```
 
-运行测试和打包。测试使用临时数据库，在没有可用桌面时跳过窗口测试。打包只包含代码和静态资源。
+运行测试和打包。测试使用临时数据库，在没有可用桌面时跳过窗口测试。跨端测试建议使用 Node.js 24 或更新版本。Node 直接运行去除类型标注后的核心代码，并用内存 SQLite 和文件接口模拟测试读写，不包含 ArkUI 渲染或系统 API 验证。
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\.venv\Scripts\python.exe -m PyInstaller GuiwuCostJournal.spec
+.\.venv\Scripts\python.exe -m unittest discover -s desktop\tests -t desktop -v
+node --test harmonyos/tests/*.test.mjs
+.\.venv\Scripts\python.exe -m pip install -r desktop\requirements-build.txt
+.\.venv\Scripts\python.exe -m PyInstaller desktop\Dayvided.spec
 ```
 
 ### 代码结构
 
 | 模块 | 职责 |
 | --- | --- |
-| `guiwu/models.py` | 物品、附加项、金额、日期校验与成本试算 |
-| `guiwu/database.py` | SQLite 事务、关联记录更新、冲突检测、在线备份 |
-| `guiwu/journal.py` | 按天计算的列表快照、搜索、排序、统计与 CSV 内容 |
-| `guiwu/storage.py` | 窗口状态、导出路径与原子文件替换 |
-| `guiwu/gui.py` | 主窗口、快捷键、数据刷新 |
-| `guiwu/components/` | 共用控件、概览、可视区域绘制、编辑表单、日期选择器 |
+| `desktop/dayvided/` | Windows 界面、计算模型、SQLite、CSV、备份与跨端文件 |
+| `harmonyos/entry/src/main/ets/model/` | 鸿蒙的金额、日期、筛选、排序、试算与交换格式校验 |
+| `harmonyos/entry/src/main/ets/data/` | 手机 RDB 读写、导入事务与系统文件选择 |
+| `harmonyos/entry/src/main/ets/pages/`、`components/` | ArkUI 首页、详情、编辑和数据管理 |
+| `shared/` | 两端通用图标源文件、账本规范 |
 | `tools/generate_icons.py` | 在 24 单位网格上生成 30 类物品图标与默认图标 |
 
 列表加载只执行两次 SELECT，筛选和排序不访问数据库。编辑时保留原始记录，保存前在同一事务内检查其他窗口是否已改动它。发生冲突后请先保留自己的修改内容，再关闭编辑框并按 F5 读取最新数据。
 
-图标 PNG 已随项目提供。调整图标时运行 `python tools/generate_icons.py --preview`，再检查 `build/check/sheet.png` 三种显示尺寸下的效果。
+图标 PNG 已随项目提供。调整图标时运行 `python tools/generate_icons.py --preview`，检查 `build/check/sheet.png` 的效果，再执行 `python tools/sync_resources.py` 更新鸿蒙资源和图标映射。
+
+## 参与贡献
+
+欢迎提交 [Issue](https://github.com/ill-cypress/Dayvided/issues) 或从个人 Fork 发起 Pull Request。请说明修改内容和验证方式，涉及界面时请使用演示数据截图。请勿提交个人账本、导出文件或签名材料。
+
+## 开源许可
+
+Copyright © 2026 ill-cypress 和物有时贡献者。
+
+物有时（Dayvided）采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`）。你可以依照该许可证使用、修改和再分发本项目。软件按现状提供，不附带任何担保。第三方依赖及素材适用各自的许可证。

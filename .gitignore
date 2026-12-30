@@ -2,6 +2,11 @@
 *.db
 *.db-*
 归物本_*.csv
+*.guiwu.json
+归物本_*.json
+物有时_*.csv
+物有时_*.json
+*.dayvided.json
 
 # ===== Python 运行时 =====
 __pycache__/
@@ -18,7 +23,7 @@ ENV/
 dist/
 build/
 *.spec
-!GuiwuCostJournal.spec
+!Dayvided.spec
 *.egg-info/
 
 # ===== IDE / 编辑器 =====
@@ -37,3 +42,20 @@ desktop.ini
 .claude/
 .window_geometry
 .window_state.json
+
+# HarmonyOS 本地依赖、签名与构建缓存
+oh_modules/
+node_modules/
+.hvigor/
+.preview/
+.cxx/
+local.properties
+*.hap
+*.app
+*.p12
+*.cer
+*.p7b
+*.csr
+*.jks
+signing/
+*.keystore
