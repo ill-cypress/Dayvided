@@ -1,5 +1,6 @@
 """常量配置：数据库路径、图标枚举列表、窗口默认设置等。"""
 from __future__ import annotations
+import os
 import sys
 from pathlib import Path
 
@@ -13,38 +14,21 @@ def _resource_dir() -> Path:
 
 def _data_dir() -> Path:
     """返回可写数据根目录：开发时为项目根目录，打包后为用户目录 ~/.GuiwuCostJournal。"""
+    if os.getenv("GUIWU_DATA_DIR"):
+        return Path(os.environ["GUIWU_DATA_DIR"]).expanduser().resolve()
     if getattr(sys, "frozen", False):
         p = Path.home() / ".GuiwuCostJournal"
     else:
         p = Path(__file__).parent.parent
-    p.mkdir(parents=True, exist_ok=True)
     return p
 
 
 PROJECT_ROOT = _data_dir()
-DB_PATH = _data_dir() / "guiwu.db"
+DB_PATH = PROJECT_ROOT / "guiwu.db"
 ICONS_DIR = _resource_dir() / "assets" / "icons"
 ASSETS_DIR = _resource_dir() / "assets"
 APP_ICON = "guiwu_icon.ico"
 DEFAULT_ICON = "default"
-
-IMAGE_TYPES = [
-    "主机", "显示器", "硬盘",
-    "手机", "平板",
-    "笔记本电脑",
-    "键盘", "鼠标",
-    "充电器", "数据线", "拓展坞",
-    "路由器",
-    "蓝牙耳机", "头戴耳机",
-    "U盘", "麦克风", "摄像头",
-    "音响", "投影仪",
-    "游戏机", "手柄",
-    "智能手表",
-    "无人机", "打印机",
-    "移动电源",
-    "相机", "镜头", "闪光灯",
-    "台灯", "电视",
-]
 
 # 中文分类 → 英文图标文件名（不含 .png）
 ICON_MAP = {
@@ -80,10 +64,6 @@ ICON_MAP = {
     "电视": "TV",
 }
 
-WINDOW_WIDTH = 900
-WINDOW_HEIGHT = 700
+WINDOW_WIDTH = 1024
+WINDOW_HEIGHT = 760
 WINDOW_TITLE = "归物本"
-
-# 全局背景色
-BG_COLOR = "#DCC48E"
-CARD_BLUE = "#7595C8"

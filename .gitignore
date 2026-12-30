@@ -1,5 +1,7 @@
 # ===== 个人数据 — 绝对不能上传 =====
-guiwu.db
+*.db
+*.db-*
+归物本_*.csv
 
 # ===== Python 运行时 =====
 __pycache__/
@@ -16,6 +18,7 @@ ENV/
 dist/
 build/
 *.spec
+!GuiwuCostJournal.spec
 *.egg-info/
 
 # ===== IDE / 编辑器 =====

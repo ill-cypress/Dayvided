@@ -1,20 +1,28 @@
-"""数据库操作：建表、物品 CRUD、附加项 CRUD。"""
+"""SQLite 持久化。每次读取使用同一快照，写操作包含物品及其全部附加项。"""
 from __future__ import annotations
+
 import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+
 from guiwu.config import DB_PATH
-from guiwu.models import Item, AdditionalEntry
+from guiwu.models import AdditionalEntry, Item
 
 
-def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.row_factory = sqlite3.Row
-    return conn
+@contextmanager
+def _session(write=False):
+    with closing(sqlite3.connect(DB_PATH, timeout=2)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        with db:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
 
 
 def init_db():
-    conn = _connect()
-    conn.executescript("""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        db.executescript("""
         CREATE TABLE IF NOT EXISTS items (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             name        TEXT    NOT NULL,
@@ -36,100 +44,102 @@ def init_db():
             created_at  TEXT    DEFAULT (datetime('now','localtime')),
             FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
         );
-    """)
-    conn.commit()
-    conn.close()
 
-
-def add_item(item: Item) -> int:
-    conn = _connect()
-    cur = conn.execute(
-        "INSERT INTO items (name, image_type, price, buy_date, retire_date, notes) VALUES (?,?,?,?,?,?)",
-        (item.name, item.image_type, item.price, item.buy_date, item.retire_date, item.notes),
-    )
-    item_id = cur.lastrowid
-    for e in item.additional_entries:
-        conn.execute(
-            "INSERT INTO additional_entries (item_id, name, type, amount, date) VALUES (?,?,?,?,?)",
-            (item_id, e.name, e.type, e.amount, e.date),
-        )
-    conn.commit()
-    conn.close()
-    return item_id
-
-
-def update_item(item: Item):
-    conn = _connect()
-    conn.execute(
-        "UPDATE items SET name=?, image_type=?, price=?, buy_date=?, retire_date=?, notes=? WHERE id=?",
-        (item.name, item.image_type, item.price, item.buy_date, item.retire_date, item.notes, item.id),
-    )
-    conn.execute("DELETE FROM additional_entries WHERE item_id=?", (item.id,))
-    for e in item.additional_entries:
-        conn.execute(
-            "INSERT INTO additional_entries (item_id, name, type, amount, date) VALUES (?,?,?,?,?)",
-            (item.id, e.name, e.type, e.amount, e.date),
-        )
-    conn.commit()
-    conn.close()
-
-
-def delete_item(item_id: int):
-    conn = _connect()
-    conn.execute("DELETE FROM items WHERE id=?", (item_id,))
-    conn.commit()
-    conn.close()
+        CREATE INDEX IF NOT EXISTS entries_by_item ON additional_entries(item_id);
+        """)
 
 
 def get_all_items() -> list[Item]:
-    conn = _connect()
-    item_rows = conn.execute("SELECT * FROM items ORDER BY created_at DESC").fetchall()
-    items = []
-    for row in item_rows:
-        entry_rows = conn.execute(
-            "SELECT * FROM additional_entries WHERE item_id=? ORDER BY id ASC", (row["id"],)
-        ).fetchall()
-        entries = [_row_to_entry(r) for r in entry_rows]
-        items.append(_row_to_item(row, entries))
-    conn.close()
-    return items
+    with _session() as db:
+        items = {r["id"]: Item(**r) for r in db.execute(
+            "SELECT * FROM items ORDER BY created_at DESC, id DESC"
+        )}
+        for row in db.execute("SELECT * FROM additional_entries ORDER BY id"):
+            parent = items.get(row["item_id"])
+            if parent is not None:
+                parent.additional_entries.append(AdditionalEntry(**row))
+        return list(items.values())
+
+
+def _read(db, item_id: int) -> Item | None:
+    row = db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    if row is None:
+        return None
+    entries = db.execute(
+        "SELECT * FROM additional_entries WHERE item_id=? ORDER BY id", (item_id,)
+    )
+    return Item(**row, additional_entries=[AdditionalEntry(**e) for e in entries])
 
 
 def get_item(item_id: int) -> Item | None:
-    conn = _connect()
-    row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
-    if not row:
-        conn.close()
-        return None
-    entry_rows = conn.execute(
-        "SELECT * FROM additional_entries WHERE item_id=? ORDER BY id ASC", (item_id,)
-    ).fetchall()
-    entries = [_row_to_entry(r) for r in entry_rows]
-    conn.close()
-    return _row_to_item(row, entries)
+    with _session() as db:
+        return _read(db, item_id)
 
 
-def _row_to_item(row: sqlite3.Row, entries: list[AdditionalEntry]) -> Item:
-    return Item(
-        id=row["id"],
-        name=row["name"],
-        image_type=row["image_type"],
-        price=row["price"],
-        buy_date=row["buy_date"],
-        retire_date=row["retire_date"],
-        notes=row["notes"],
-        created_at=row["created_at"],
-        additional_entries=entries,
-    )
+def _check_current(db, item_id, original):
+    current = _read(db, item_id)
+    if current is None or (original is not None and current != original):
+        raise ValueError("这件物品已经在其他窗口修改或删除，请关闭编辑框并按 F5 刷新。")
+    return current
 
 
-def _row_to_entry(row: sqlite3.Row) -> AdditionalEntry:
-    return AdditionalEntry(
-        id=row["id"],
-        item_id=row["item_id"],
-        name=row["name"],
-        type=row["type"],
-        amount=row["amount"],
-        date=row["date"],
-        created_at=row["created_at"],
-    )
+def _fields(item):
+    return (item.name, item.image_type, str(item.price), item.buy_date, item.retire_date, item.notes)
+
+
+def _sync_entries(db, item_id, entries, previous):
+    # 保留旧行的 id 和创建时间，也避免误改另一件物品的附加项。
+    remaining = {e.id for e in previous}
+    for entry in entries:
+        fields = (entry.name, entry.type, str(entry.amount), entry.date)
+        if entry.id is None:
+            db.execute(
+                "INSERT INTO additional_entries (name,type,amount,date,item_id) VALUES (?,?,?,?,?)",
+                (*fields, item_id),
+            )
+        else:
+            if entry.id not in remaining:
+                raise ValueError("附加项已经发生变化，请重新加载。")
+            remaining.remove(entry.id)
+            db.execute(
+                "UPDATE additional_entries SET name=?,type=?,amount=?,date=? WHERE id=?",
+                (*fields, entry.id),
+            )
+    db.executemany("DELETE FROM additional_entries WHERE id=?", [(key,) for key in remaining])
+
+
+def add_item(item: Item) -> int:
+    item.validate()
+    with _session(write=True) as db:
+        item_id = db.execute(
+            "INSERT INTO items (name,image_type,price,buy_date,retire_date,notes) VALUES (?,?,?,?,?,?)",
+            _fields(item),
+        ).lastrowid
+        _sync_entries(db, item_id, item.additional_entries, [])
+        return item_id
+
+
+def update_item(item: Item, original: Item | None = None):
+    item.validate()
+    with _session(write=True) as db:
+        current = _check_current(db, item.id, original)
+        db.execute(
+            "UPDATE items SET name=?,image_type=?,price=?,buy_date=?,retire_date=?,notes=? WHERE id=?",
+            (*_fields(item), item.id),
+        )
+        _sync_entries(db, item.id, item.additional_entries, current.additional_entries)
+
+
+def delete_item(item_id: int, original: Item | None = None):
+    with _session(write=True) as db:
+        _check_current(db, item_id, original)
+        db.execute("DELETE FROM items WHERE id=?", (item_id,))
+
+
+def backup(path: Path):
+    if path.resolve() == DB_PATH.resolve():
+        raise ValueError("请选择其他备份位置。")
+    with closing(sqlite3.connect(DB_PATH)) as source, closing(sqlite3.connect(path)) as target:
+        source.backup(target)
+        if target.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("备份完整性校验失败")

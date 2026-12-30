@@ -1,342 +1,343 @@
-"""物品表单窗口：新建/编辑物品信息及附加项列表。"""
+"""编辑器使用独立草稿，只有保存成功后才刷新账本。"""
 from __future__ import annotations
-import customtkinter as ctk
-from datetime import date as date_cls
-from PIL import Image
 
-from guiwu.config import IMAGE_TYPES, ICONS_DIR, DEFAULT_ICON, ICON_MAP, BG_COLOR
-from guiwu.models import Item, AdditionalEntry
+import sqlite3
+import tkinter as tk
+from dataclasses import replace
+from datetime import date
+from tkinter import messagebox, ttk
+
+from guiwu import database
 from guiwu.components.date_picker import DatePicker
+from guiwu.components.theme import (
+    GREEN, INK, LINE, MUTED, RED, TEXT, TINT, WHITE, Button, Dialog,
+    Field, font, frame, label, px,
+)
+from guiwu.config import DEFAULT_ICON, ICON_MAP
+from guiwu.models import AdditionalEntry, Item, money, parse_amount
 
 
-def _available_image_types() -> list[str]:
-    """返回有对应图标文件的分类名列表。"""
-    types = []
-    for t in IMAGE_TYPES:
-        filename = ICON_MAP.get(t, "")
-        if filename and (ICONS_DIR / f"{filename}.png").exists():
-            types.append(t)
-    return ["默认图标"] + types if types else ["默认图标"] + IMAGE_TYPES
+def amount_text(value):
+    """旧版允许两位以上的小数，打开表单时不截断这些金额。"""
+    return format(value, "f") if value.as_tuple().exponent < -2 else f"{value:.2f}"
 
 
-def _icon_filename(image_type: str) -> str:
-    if image_type == "默认图标":
-        return DEFAULT_ICON
-    return ICON_MAP.get(image_type, DEFAULT_ICON)
+class IconPicker(Dialog):
+    def __init__(self, parent, current, command):
+        super().__init__(parent, "选择物品图标")
+        head = frame(self)
+        head.pack(fill="x", padx=px(18), pady=(px(12), 0))
+        label(head, "选择图标", 18, bold=True).pack(side="left")
+        Button(head, "恢复默认图标", lambda: self.choose(DEFAULT_ICON, command),
+               116, 34, "plain", 13).pack(side="right")
+        grid = frame(self)
+        grid.pack(expand=True, fill="both", padx=px(12), pady=px(12))
+        for index, name in enumerate(ICON_MAP):
+            row, column = divmod(index, 6)
+            grid.rowconfigure(row, weight=1, uniform="r")
+            grid.columnconfigure(column, weight=1, uniform="c")
+            button = Button(grid, name,
+                            lambda t=name: self.choose(t, command), 84, 74,
+                            "light" if current == name else "plain", 13, self.art.icon(name, 30, GREEN))
+            button.grid(row=row, column=column, sticky="nsew", padx=2, pady=2)
+        self.show(590, 510)
+
+    def choose(self, name, command):
+        self.destroy()
+        command(name)
 
 
-class ItemForm(ctk.CTkToplevel):
-    def __init__(self, master, item: Item | None, on_save, on_delete=None):
-        super().__init__(master)
-        self._item = item or Item()
-        self._is_edit = item is not None
-        self._on_save = on_save
-        self._on_delete = on_delete
-        self._entry_rows: list[dict] = []
+class CostGoal(Dialog):
+    def __init__(self, parent, item):
+        super().__init__(parent, "日均成本试算")
+        self.item = item
+        body = frame(self)
+        body.pack(fill="both", expand=True, padx=px(22), pady=px(18))
+        label(body, "想把日均成本降到多少？", 18, bold=True).pack(anchor="w")
+        label(body, f"当前 {money(item.daily_cost)} / 天，按净成本保持不变计算。", 13, MUTED).pack(
+            anchor="w", pady=(px(6), px(14)))
+        self.value = tk.StringVar(self)
+        field = Field(body, self.value, hint="目标金额（元 / 天）")
+        field.pack(fill="x")
+        self.result = label(body, "", 15, GREEN, True)
+        self.result.pack(anchor="w", pady=px(16))
+        self.trace = self.value.trace_add("write", self.calculate)
+        self.show(410, 196)
+        field.entry.focus_set()
 
-        self.title("编辑物品" if self._is_edit else "添加物品")
-        self.resizable(False, False)
-        self.grab_set()
-        self.configure(fg_color=BG_COLOR)
-
-        self.update_idletasks()
-        mw = master.winfo_toplevel()
-        fx = mw.winfo_rootx() + (mw.winfo_width() - 560) // 2
-        fy = mw.winfo_rooty() + (mw.winfo_height() - 640) // 2
-        self.geometry(f"560x640+{fx}+{fy}")
-
-        self._build()
-
-    def _build(self):
-        scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=20, pady=(20, 0))
-
-        # 名称
-        ctk.CTkLabel(scroll, text="名称 *", anchor="w", font=ctk.CTkFont(size=15)).pack(fill="x")
-        self._name_var = ctk.StringVar(value=self._item.name)
-        self._name_var.trace_add("write", lambda *_: self._update_save_button())
-        self._name = ctk.CTkEntry(scroll, textvariable=self._name_var, font=ctk.CTkFont(size=15), height=36, corner_radius=18, fg_color="#EEE5C8")
-        self._name.pack(fill="x", pady=(2, 14))
-
-        # 图标
-        ctk.CTkLabel(scroll, text="图标", anchor="w", font=ctk.CTkFont(size=15)).pack(fill="x")
-        self._current_image_type = self._item.image_type if self._item.image_type and self._item.image_type not in ("_default", "default") else "默认图标"
-        icon_btn_frame = ctk.CTkFrame(scroll, fg_color="transparent")
-        icon_btn_frame.pack(anchor="w", pady=(2, 12))
-
-        self._icon_preview_img = None
-        self._icon_preview = ctk.CTkLabel(icon_btn_frame, text="", width=36, height=36)
-        self._icon_preview.pack(side="left", padx=(0, 8))
-        self._update_icon_preview(self._current_image_type)
-
-        self._icon_label = ctk.CTkLabel(icon_btn_frame, text=self._current_image_type, font=ctk.CTkFont(size=15))
-        self._icon_label.pack(side="left", padx=(0, 8))
-
-        ctk.CTkButton(
-            icon_btn_frame, text="选择图标", width=96, height=34,
-            corner_radius=17, font=ctk.CTkFont(size=14),
-            command=self._open_icon_picker,
-        ).pack(side="left")
-
-        # 价格
-        ctk.CTkLabel(scroll, text="价格 *", anchor="w", font=ctk.CTkFont(size=15)).pack(fill="x")
-        self._price_var = ctk.StringVar()
-        if self._item.price:
-            self._price_var.set(f"{self._item.price:.2f}")
-        self._price_var.trace_add("write", lambda *_: self._update_save_button())
-        self._price_var.trace_add("write", self._make_decimal_filter(self._price_var))
-        self._price = ctk.CTkEntry(scroll, textvariable=self._price_var, font=ctk.CTkFont(size=15), height=36, corner_radius=18, fg_color="#EEE5C8")
-        self._price.pack(fill="x", pady=(2, 12))
-
-        # 购买日期
-        ctk.CTkLabel(scroll, text="购买日期 *", anchor="w", font=ctk.CTkFont(size=15)).pack(fill="x")
-        self._buy_date_picker = DatePicker(scroll, command=self._on_form_field_changed)
-        self._buy_date_picker.set_date(self._item.buy_date or date_cls.today().isoformat())
-        self._buy_date_picker.pack(fill="x", pady=(2, 12))
-
-        # 退役日期
-        self._retired_var = ctk.BooleanVar(value=self._item.is_retired)
-        self._retired_cb = ctk.CTkCheckBox(
-            scroll, text="已退役", variable=self._retired_var,
-            font=ctk.CTkFont(size=15),
-            command=self._toggle_retire_picker,
-        )
-        self._retired_cb.pack(anchor="w", pady=(2, 4))
-
-        self._retire_date_label = ctk.CTkLabel(scroll, text="退役日期", anchor="w", font=ctk.CTkFont(size=15))
-        self._retire_date_picker = DatePicker(scroll)
-        self._retire_date_picker.set_date(self._item.retire_date or date_cls.today().isoformat())
-        self._retire_date_picker.pack(fill="x", pady=(2, 12))
-        if not self._item.is_retired:
-            self._retire_date_label.pack_forget()
-            self._retire_date_picker.pack_forget()
-
-        # 备注
-        ctk.CTkLabel(scroll, text="备注", anchor="w", font=ctk.CTkFont(size=15)).pack(fill="x")
-        self._notes = ctk.CTkEntry(scroll, font=ctk.CTkFont(size=15), height=36, corner_radius=18, fg_color="#EEE5C8")
-        self._notes.insert(0, self._item.notes)
-        self._notes.pack(fill="x", pady=(2, 12))
-
-        # 附加项
-        ctk.CTkLabel(scroll, text="附加项", anchor="w", font=ctk.CTkFont(size=15, weight="bold")).pack(fill="x", pady=(8, 4))
-        self._entries_frame = ctk.CTkFrame(scroll, fg_color="transparent")
-        self._entries_frame.pack(fill="x")
-
-        # "添加附加项" 按钮 — 放在 entries_frame 内，新行插入到按钮之前
-        self._add_entry_btn = ctk.CTkButton(
-            self._entries_frame, text="+ 添加附加项", width=150, height=34,
-            fg_color="#1F6EF5", text_color="white",
-            corner_radius=17, font=ctk.CTkFont(size=14),
-            command=self._add_entry_row,
-        )
-        self._add_entry_btn.pack(pady=(8, 0), anchor="w")
-
-        for e in self._item.additional_entries:
-            self._add_entry_row(e)
-
-        # 底部按钮
-        btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        btn_frame.pack(fill="x", padx=20, pady=(8, 16))
-
-        if self._is_edit:
-            ctk.CTkButton(
-                btn_frame, text="删除", fg_color="#D32F2F", hover_color="#B71C1C",
-                width=110, height=38, corner_radius=19, font=ctk.CTkFont(size=15),
-                command=self._handle_delete,
-            ).pack(side="left")
-
-        self._save_btn = ctk.CTkButton(
-            btn_frame, text="保存", width=110, height=38,
-            corner_radius=19, font=ctk.CTkFont(size=15),
-            command=self._handle_save,
-        )
-        self._save_btn.pack(side="right")
-        self._update_save_button()
-
-    def _toggle_retire_picker(self):
-        if self._retired_var.get():
-            self._retire_date_label.pack(after=self._retired_cb, anchor="w", pady=(8, 2))
-            self._retire_date_picker.pack(after=self._retire_date_label, fill="x", pady=(2, 12))
-        else:
-            self._retire_date_label.pack_forget()
-            self._retire_date_picker.pack_forget()
-
-    def _add_entry_row(self, entry: AdditionalEntry | None = None):
-        entry = entry or AdditionalEntry()
-        row_frame = ctk.CTkFrame(self._entries_frame, fg_color="transparent")
-        row_frame.pack(before=self._add_entry_btn, fill="x", pady=2)
-
-        name_var = ctk.StringVar(value=entry.name)
-        name_var.trace_add("write", lambda *_: self._update_save_button())
-        name = ctk.CTkEntry(row_frame, textvariable=name_var, width=110, placeholder_text="名称", font=ctk.CTkFont(size=14), height=34, corner_radius=17, fg_color="#EEE5C8")
-        name.pack(side="left", padx=(0, 4))
-
-        type_var = ctk.StringVar(value=entry.type)
-        ctk.CTkOptionMenu(row_frame, variable=type_var, values=["支出", "收入"], width=72, font=ctk.CTkFont(size=14)).pack(side="left", padx=(0, 4))
-
-        amt_var = ctk.StringVar()
-        if entry.amount:
-            amt_var.set(f"{entry.amount:.2f}")
-        amt_var.trace_add("write", self._make_decimal_filter(amt_var))
-        amt = ctk.CTkEntry(row_frame, textvariable=amt_var, width=80, placeholder_text="金额", font=ctk.CTkFont(size=14), height=34, corner_radius=17, fg_color="#EEE5C8")
-        amt.pack(side="left", padx=(0, 4))
-
-        dp = DatePicker(row_frame)
-        dp.set_date(entry.date or date_cls.today().isoformat())
-        dp.pack(side="left", padx=(0, 4))
-
-        ctk.CTkButton(
-            row_frame, text="✕", width=32, height=32,
-            fg_color="transparent", text_color="#999",
-            hover_color="#FEE", corner_radius=16, font=ctk.CTkFont(size=15),
-            command=lambda: self._remove_entry_row(row_frame),
-        ).pack(side="left")
-
-        self._entry_rows.append({
-            "frame": row_frame, "name": name, "type": type_var,
-            "amount": amt, "date": dp,
-        })
-        if hasattr(self, "_save_btn"):
-            self._update_save_button()
-
-    def _remove_entry_row(self, frame):
-        for i, r in enumerate(self._entry_rows):
-            if r["frame"] is frame:
-                r["frame"].destroy()
-                self._entry_rows.pop(i)
-                break
-        self._update_save_button()
-
-    def _on_form_field_changed(self, *_):
-        self._update_save_button()
-
-    def _update_save_button(self):
-        if self._validate():
-            self._save_btn.configure(fg_color="#2E7D32", hover_color="#1B5E20", border_width=0, text_color="white")
-        else:
-            self._save_btn.configure(fg_color="transparent", hover_color="#E8F5E9", border_width=2, border_color="#2E7D32", text_color="#2E7D32")
-
-    def _update_icon_preview(self, image_type: str):
-        filename = _icon_filename(image_type)
+    def calculate(self, *_):
+        today = date.today()
         try:
-            img = Image.open(ICONS_DIR / f"{filename}.png").resize((36, 36))
-            self._icon_preview_img = ctk.CTkImage(img, size=(36, 36))
-            self._icon_preview.configure(image=self._icon_preview_img)
-        except Exception:
-            self._icon_preview.configure(image=None)
-
-    def _open_icon_picker(self):
-        popup = ctk.CTkToplevel(self)
-        popup.title("选择图标")
-        popup.geometry("420x460")
-        popup.resizable(False, False)
-        popup.grab_set()
-        popup.configure(fg_color=BG_COLOR)
-
-        # 居中于父窗口
-        popup.update_idletasks()
-        pw, ph = popup.winfo_width(), popup.winfo_height()
-        fx = self.winfo_rootx() + (self.winfo_width() - pw) // 2
-        fy = self.winfo_rooty() + (self.winfo_height() - ph) // 2
-        popup.geometry(f"+{fx}+{fy}")
-
-        scroll = ctk.CTkScrollableFrame(popup, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=12, pady=12)
-
-        row_frame = None
-        for i, t in enumerate(_available_image_types()):
-            if i % 4 == 0:
-                row_frame = ctk.CTkFrame(scroll, fg_color="transparent")
-                row_frame.pack(fill="x", pady=3)
-
-            filename = _icon_filename(t)
-            frame = ctk.CTkFrame(row_frame, fg_color="transparent")
-            frame.pack(side="left", expand=True, fill="both", padx=4)
-
-            try:
-                img = Image.open(ICONS_DIR / f"{filename}.png").resize((44, 44))
-                ctk_img = ctk.CTkImage(img, size=(44, 44))
-                img_label = ctk.CTkLabel(frame, image=ctk_img, text="")
-                img_label.image = ctk_img
-                img_label.pack()
-            except Exception:
-                pass
-
-            ctk.CTkLabel(frame, text=t, font=ctk.CTkFont(size=13), text_color="#333333", anchor="center").pack()
-
-            img_label.bind("<Button-1>", lambda e, v=t: self._on_icon_selected(v, popup))
-            for child in frame.winfo_children():
-                child.bind("<Button-1>", lambda e, v=t: self._on_icon_selected(v, popup))
-            frame.bind("<Button-1>", lambda e, v=t: self._on_icon_selected(v, popup))
-
-    def _on_icon_selected(self, image_type: str, popup: ctk.CTkToplevel):
-        self._current_image_type = image_type
-        self._icon_label.configure(text=image_type)
-        self._update_icon_preview(image_type)
-        popup.destroy()
-
-    def _collect(self) -> Item:
-        image_type = self._current_image_type
-        if image_type == "默认图标":
-            image_type = DEFAULT_ICON
-        price = float(self._price_var.get() or 0)
-        buy_date = self._buy_date_picker.get().strip()
-        retire_date = self._retire_date_picker.get().strip() if self._retired_var.get() else ""
-
-        entries = []
-        for r in self._entry_rows:
-            e_name = r["name"].get().strip()
-            if not e_name:
-                continue
-            e_type = r["type"].get()
-            e_amount = float(r["amount"].get() or 0)
-            e_date = r["date"].get().strip()
-            entries.append(AdditionalEntry(
-                name=e_name, type=e_type, amount=e_amount, date=e_date,
-            ))
-
-        return Item(
-            id=self._item.id,
-            name=self._name_var.get().strip(),
-            image_type=image_type,
-            price=price,
-            buy_date=buy_date,
-            retire_date=retire_date,
-            notes=self._notes.get().strip(),
-            additional_entries=entries,
-        )
-
-    def _validate(self):
-        name_ok = bool(self._name_var.get().strip())
-        price_ok = bool(self._price_var.get().strip())
-        buy_date_ok = bool(self._buy_date_picker.get().strip())
-        entry_names_ok = all(bool(r["name"].get().strip()) for r in self._entry_rows)
-        return name_ok and price_ok and buy_date_ok and entry_names_ok
-
-    def _make_decimal_filter(self, var):
-        def _filter(*_):
-            val = var.get()
-            filtered = []
-            has_dot = False
-            for c in val:
-                if c.isdigit():
-                    filtered.append(c)
-                elif c == "." and not has_dot:
-                    filtered.append(c)
-                    has_dot = True
-            result = "".join(filtered)
-            if result != val:
-                var.set(result)
-        return _filter
-
-    def _handle_save(self):
-        if not self._validate():
+            goal = parse_amount(self.value.get(), "目标日均成本")
+            end = self.item.target_date(goal, today)
+        except ValueError as exc:
+            self.result.configure(text=str(exc) if self.value.get() else "", fg=RED)
             return
-        item = self._collect()
-        self._on_save(item)
-        self.destroy()
+        days = (end-today).days
+        text = f"还需 {days:,} 天，预计 {end} 达标" if days else "已达到目标"
+        self.result.configure(text=text, fg=GREEN)
 
-    def _handle_delete(self):
-        if self._on_delete:
-            self._on_delete(self._item)
+    def destroy(self):
+        self.value.trace_remove("write", self.trace)
+        super().destroy()
+
+
+class EntryRow(tk.Frame):
+    def __init__(self, form, original):
+        super().__init__(form.entries, bg=WHITE)
+        self.original = original or AdditionalEntry()
+        self.name = tk.StringVar(self, self.original.name)
+        self.amount = tk.StringVar(self, amount_text(original.amount) if original else "")
+        self.kind = tk.StringVar(self, self.original.type)
+        self.field = Field(self, self.name, width=130, hint="如维修、转卖")
+        self.field.pack(side="left", fill="x", expand=True)
+        kind = ttk.Combobox(self, textvariable=self.kind, state="readonly", values=["支出", "收入"],
+                            width=5, font=font(14))
+        kind.pack(side="left", padx=px(7), ipady=px(5))
+        kind.bind("<MouseWheel>", form._wheel)
+        Field(self, self.amount, width=108, hint="金额（元）").pack(side="left")
+        self.date = DatePicker(self, self.original.date, form.update_preview, 126)
+        self.date.pack(side="left", padx=px(7))
+        Button(self, "×", lambda: form.remove(self), 32, 34, "danger", 20).pack(side="right")
+        self.traces = [(v, v.trace_add("write", form.update_preview))
+                       for v in (self.name, self.amount, self.kind)]
+
+    def destroy(self):
+        for var, token in self.traces:
+            var.trace_remove("write", token)
+        super().destroy()
+
+    def collect(self, index):
+        if not self.name.get().strip():
+            raise ValueError(f"请填写第 {index} 笔附加项的名称")
+        amount = parse_amount(self.amount.get(), f"第 {index} 笔附加项", self.original.amount)
+        return replace(self.original, name=self.name.get().strip(), type=self.kind.get(),
+                       amount=amount, date=self.date.value)
+
+
+class ItemForm(Dialog):
+    def __init__(self, master, item: Item | None, on_change):
+        super().__init__(master, "编辑物品" if item else "添加物品")
+        self.original = item or Item()
+        self.on_change = on_change
+        self.rows = []
+        self.name = tk.StringVar(self, self.original.name)
+        self.price = tk.StringVar(self, amount_text(item.price) if item else "")
+        self.notes = tk.StringVar(self, self.original.notes)
+        self.retired = tk.BooleanVar(self, self.original.is_retired)
+        self.image_type = self.original.image_type
+        self.attempted = False
+        self._footer()
+        self._body()
+        self._initial = self._snapshot()
+        self.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.bind("<Escape>", self.cancel)
+        self.bind("<Control-s>", self.save)
+        self.bind("<MouseWheel>", self._wheel)
+        self.bind("<FocusIn>", self._ensure_visible, add="+")
+        self.update_preview()
+        self.show(620, 622, resizable=True)
+        self.minsize(px(564), px(360))
+        self.name_field.entry.focus_set()
+
+    def _footer(self):
+        footer = frame(self)
+        footer.pack(side="bottom", fill="x", padx=px(24), pady=px(16))
+        if self.original.id is not None:
+            Button(footer, "删除物品", self.delete, 88, 38, "danger").pack(side="left")
+        Button(footer, "保存", self.save, 110, 38, "primary").pack(side="right")
+        Button(footer, "取消", self.cancel, 84, 38).pack(side="right", padx=px(10))
+        strip = frame(self, TINT)
+        strip.pack(side="bottom", fill="x")
+        self.goal = Button(strip, "日均试算  ›", lambda: CostGoal(self, self.collect()),
+                           102, 34, "outline", 13)
+        self.preview = label(strip, "", 14, GREEN, True)
+        self.preview.pack(side="left", padx=(px(24), px(6)), pady=px(12), fill="x", expand=True)
+
+    def _body(self):
+        area = frame(self)
+        area.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(area, bg=WHITE, bd=0, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(area, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scrollbar.set, yscrollincrement=px(12))
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.body = frame(self.canvas)
+        window = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
+
+        def resize(_):
+            self.canvas.itemconfigure(window, width=self.canvas.winfo_width())
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+            if self.body.winfo_reqheight() > self.canvas.winfo_height():
+                scrollbar.pack(side="right", fill="y")
+            else:
+                scrollbar.pack_forget()
+                self.canvas.yview_moveto(0)
+
+        self.canvas.bind("<Configure>", resize)
+        self.body.bind("<Configure>", resize)
+        main = frame(self.body)
+        main.pack(fill="x", padx=px(24), pady=px(20))
+        label(main, self.title(), 21, bold=True).pack(anchor="w")
+        top = frame(main)
+        top.pack(fill="x", pady=(px(16), 0))
+        self.icon = Button(top, "", self.pick_icon, 102, 68, "light", 12)
+        self.icon.pack(side="left", padx=(0, px(15)))
+        self.set_icon(self.image_type)
+        label(top, "物品名称", 13, TEXT, True).pack(anchor="w")
+        self.name_field = Field(top, self.name, hint="给物品起个名字")
+        self.name_field.pack(fill="x", pady=(px(6), 0))
+
+        fields = frame(main)
+        fields.pack(fill="x", pady=px(14))
+        for i in range(3):
+            fields.columnconfigure(i, weight=1, uniform="cols")
+        for i, title in enumerate(("购买价格（元）", "购买日期")):
+            label(fields, title, 13, TEXT, True).grid(row=0, column=i, sticky="w", pady=px(5))
+        tk.Checkbutton(fields, text="已退役", variable=self.retired, command=self._retirement,
+                       bg=WHITE, fg=TEXT, activebackground=WHITE, font=font(13, True), bd=0,
+                       cursor="hand2", highlightthickness=0).grid(row=0, column=2, sticky="w")
+        Field(fields, self.price, hint="0.00").grid(row=1, column=0, sticky="ew", padx=(0, px(10)))
+        self.buy = DatePicker(fields, self.original.buy_date, self.update_preview)
+        self.buy.grid(row=1, column=1, sticky="ew", padx=(0, px(10)))
+        self.retire = DatePicker(fields, self.original.retire_date, self.update_preview)
+        self.retire.grid(row=1, column=2, sticky="ew")
+        self.active = label(fields, "持续计算至今天", 13, MUTED)
+        self.active.grid(row=1, column=2, sticky="w", padx=px(6))
+        self._retirement()
+        label(main, "备注", 13, TEXT, True).pack(anchor="w")
+        Field(main, self.notes, hint="选填").pack(fill="x", pady=(px(6), px(18)))
+        frame(main, LINE, height=1).pack(fill="x")
+        head = frame(main)
+        head.pack(fill="x", pady=(px(12), px(8)))
+        label(head, "附加项", 16, INK, True).pack(side="left")
+        Button(head, "＋ 记一笔", self.add, 104, 34, "light").pack(side="right")
+        self.entries = frame(main)
+        self.entries.pack(fill="x")
+        self.empty = label(self.entries, "在这里记录配件、维修等支出，或转卖、退款等收入。", 13, MUTED)
+        self.empty.pack(anchor="w", pady=px(8))
+        for entry in self.original.additional_entries:
+            self.add(entry)
+        self.traces = [(v, v.trace_add("write", self.update_preview)) for v in (self.price, self.name)]
+
+    def destroy(self):
+        for var, token in self.traces:
+            var.trace_remove("write", token)
+        super().destroy()
+
+    def _wheel(self, event):
+        if self.body.winfo_height() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(-3 if event.delta > 0 else 3, "units")
+        return "break"
+
+    def _ensure_visible(self, event):
+        widget = event.widget
+        if not str(widget).startswith(str(self.body) + "."):
+            return
+        y = widget.winfo_rooty() - self.canvas.winfo_rooty()
+        bottom = y+widget.winfo_height()-self.canvas.winfo_height()
+        if y < 0 or bottom > 0:
+            self.canvas.yview_scroll((y if y < 0 else bottom)//px(12) + (-1 if y < 0 else 1), "units")
+
+    def _retirement(self):
+        if self.retired.get():
+            self.active.grid_remove()
+            self.retire.grid()
+        else:
+            self.retire.grid_remove()
+            self.active.grid()
+        self.update_preview()
+
+    def pick_icon(self):
+        IconPicker(self, self.image_type, self.set_icon)
+
+    def set_icon(self, name):
+        self.image_type = name
+        self.icon.image = self.art.icon(name, 30, GREEN)
+        self.icon.text = (name if name in ICON_MAP else "选择图标") + " ▾"
+        self.icon.draw()
+
+    def add(self, entry=None):
+        self.empty.pack_forget()
+        row = EntryRow(self, entry)
+        row.pack(fill="x", pady=px(3))
+        self.rows.append(row)
+        if entry is None:
+            self.update_idletasks()
+            self.canvas.yview_moveto(1)
+            row.field.entry.focus_set()
+            self.update_preview()
+
+    def remove(self, row):
+        self.rows.remove(row)
+        row.destroy()
+        if not self.rows:
+            self.empty.pack(anchor="w", pady=px(8))
+        self.update_preview()
+
+    def _snapshot(self):
+        return (self.name.get(), self.price.get(), self.image_type, self.notes.get(),
+                self.buy.value, self.retired.get(), self.retire.value,
+                [(r.name.get(), r.amount.get(), r.kind.get(), r.date.value) for r in self.rows])
+
+    def collect(self):
+        if not self.name.get().strip():
+            raise ValueError("请填写物品名称")
+        price = parse_amount(self.price.get(), "购买价格", self.original.price)
+        item = replace(self.original, name=self.name.get().strip(), price=price,
+                       image_type=self.image_type, buy_date=self.buy.value,
+                       retire_date=self.retire.value if self.retired.get() else "",
+                       notes=self.notes.get().strip(),
+                       additional_entries=[r.collect(i) for i, r in enumerate(self.rows, 1)])
+        item.validate()
+        return item
+
+    def update_preview(self, *_):
+        try:
+            item = self.collect()
+        except ValueError as exc:
+            self.goal.pack_forget()
+            self.preview.configure(text=str(exc), fg=RED if self.attempted else TEXT)
+            return
+        if not item.is_retired and item.net_cost > 0:
+            self.goal.pack(side="right", before=self.preview, padx=(0, px(18)))
+        else:
+            self.goal.pack_forget()
+        self.preview.configure(text=f"使用 {item.days_used} 天   ·   净成本 {money(item.net_cost)}"
+                                    f"   ·   日均 {money(item.daily_cost)}", fg=GREEN)
+
+    def save(self, event=None):
+        self.attempted = True
+        try:
+            draft = self.collect()
+        except ValueError:
+            self.update_preview()
+            return
+        try:
+            key = draft.id
+            if key is None:
+                key = database.add_item(draft)
+            else:
+                database.update_item(draft, self.original)
+        except (sqlite3.Error, ValueError, OSError) as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self)
+            return
         self.destroy()
+        self.on_change(key)
+
+    def cancel(self, event=None):
+        if self._snapshot() == self._initial or messagebox.askyesno(
+            "放弃修改", "有尚未保存的内容，确定放弃吗？", parent=self, default="no"
+        ):
+            self.destroy()
+
+    def delete(self):
+        if not messagebox.askyesno("删除物品", f"确定删除「{self.original.name}」及其所有附加项吗？"
+                                   "\n删除后无法撤销。", parent=self, default="no", icon="warning"):
+            return
+        try:
+            database.delete_item(self.original.id, self.original)
+        except (sqlite3.Error, ValueError, OSError) as exc:
+            messagebox.showerror("删除失败", str(exc), parent=self)
+            return
+        self.destroy()
+        self.on_change(None)
