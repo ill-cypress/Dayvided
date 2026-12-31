@@ -15,9 +15,10 @@ from dayvided import database, storage, transfer
 from dayvided.components import theme
 from dayvided.components.item_form import ItemForm
 from dayvided.components.item_list import ItemList
+from dayvided.components.menu import MenuItem, Popup
 from dayvided.components.stats_bar import StatsBar
 from dayvided.components.theme import (
-    BG, GREEN, MUTED, WHITE, Artwork, Button, Field, font, frame, label, px,
+    BG, GREEN, MUTED, Artwork, Button, Field, font, frame, label, px,
 )
 from dayvided.config import APP_ICON, ASSETS_DIR, LICENSE_PATH, PROJECT_ROOT, WINDOW_TITLE
 from dayvided.journal import FILTERS, SORT_KEYS, Journal
@@ -66,7 +67,7 @@ class App(tk.Tk):
         try:
             if sys.platform == "win32":
                 self.iconbitmap(default=str(ASSETS_DIR / APP_ICON))
-            with Image.open(ASSETS_DIR / "dayvided_icon.png") as src:
+            with Image.open(ASSETS_DIR / APP_ICON) as src:
                 self.logo = ImageTk.PhotoImage(src.resize((px(39), px(39)), Image.Resampling.LANCZOS))
             tk.Label(head, image=self.logo, bg=BG, bd=0).pack(side="left", padx=(0, px(10)))
         except (OSError, tk.TclError):
@@ -76,7 +77,7 @@ class App(tk.Tk):
         self.day = label(head, "", 13, MUTED)
         self.day.pack(side="left")
         Button(head, "＋ 添加物品", self.edit, 122, 39, "primary", 15).pack(side="right")
-        self.data_button = Button(head, "数据管理  ▾", self.data_menu, 112, 39)
+        self.data_button = Button(head, "数据管理", self.data_menu, 112, 39, dropdown=True)
         self.data_button.pack(side="right", padx=px(10))
 
     def _toolbar(self):
@@ -89,7 +90,7 @@ class App(tk.Tk):
             self.tabs.append(btn)
         self.direction = Button(bar, "", self.reverse, 42, 37, size=19)
         self.direction.pack(side="right")
-        self.sort_button = Button(bar, "", self.sort_menu, 113, 37)
+        self.sort_button = Button(bar, "", self.sort_menu, 113, 37, dropdown=True)
         self.sort_button.pack(side="right", padx=px(6))
         self.field = Field(bar, self.query, 252, 37, "搜索物品、备注或附加项", True)
         self.field.pack(side="right", padx=(px(6), px(5)))
@@ -109,27 +110,18 @@ class App(tk.Tk):
         self.field.entry.selection_range(0, "end")
         return "break"
 
-    def _menu(self, anchor, choices):
-        if hasattr(self, "menu"):
-            self.menu.destroy()
-        self.menu = tk.Menu(self, tearoff=False, font=font(14), bg=WHITE, activebackground=GREEN)
-        for title, command in choices:
-            self.menu.add_command(label=title, command=command)
-        try:
-            self.menu.tk_popup(anchor.winfo_rootx(), anchor.winfo_rooty()+anchor.winfo_height())
-        finally:
-            self.menu.grab_release()
-
     def data_menu(self):
-        options = [("导出跨端账本（JSON）", self.send_book),
-                   ("导入跨端账本（JSON）", self.receive_book),
-                   ("导出当前清单为 CSV", lambda: self.export(False)),
-                   ("备份完整账本", lambda: self.export(True)),
-                   ("刷新账本    F5", self.reload)]
+        options = [
+            MenuItem("导出跨端账本", self.send_book, "export", "JSON"),
+            MenuItem("导入跨端账本", self.receive_book, "import", "JSON"),
+            MenuItem("导出当前清单", lambda: self.export(False), "table", "CSV", separator=True),
+            MenuItem("备份完整账本", lambda: self.export(True), "backup", "DB"),
+        ]
         if sys.platform == "win32":
-            options.append(("打开数据目录", lambda: os.startfile(PROJECT_ROOT)))
-        options.append(("关于物有时", self.about))
-        self._menu(self.data_button, options)
+            options.append(MenuItem("打开数据目录", lambda: os.startfile(PROJECT_ROOT), "folder"))
+        options.append(MenuItem("刷新账本", self.reload, "refresh", separator=True, shortcut="F5"))
+        options.append(MenuItem("关于物有时", self.about, "info"))
+        Popup(self.data_button, options)
 
     def about(self):
         dialog = tk.Toplevel(self)
@@ -204,7 +196,10 @@ class App(tk.Tk):
             messagebox.showinfo("已保存", f"{name}已保存到\n{dest}", parent=self)
 
     def sort_menu(self):
-        self._menu(self.sort_button, [(name, lambda n=name: self.sort_by(n)) for name in SORT_KEYS])
+        direction = "升序" if self.ascending else "降序"
+        options = [MenuItem(name, lambda n=name: self.sort_by(n),
+                            hint=direction if name == self.order else "") for name in SORT_KEYS]
+        Popup(self.sort_button, options, list(SORT_KEYS).index(self.order))
 
     def sort_by(self, name):
         if self.order == name:
@@ -256,7 +251,7 @@ class App(tk.Tk):
             tab.draw()
         self.direction.text = "↑" if self.ascending else "↓"
         self.direction.draw()
-        self.sort_button.text = f"{self.order}  ▾"
+        self.sort_button.text = self.order
         self.sort_button.draw()
         self.stats.refresh(self.view)
         self.table.show(self.view.rows, self.order, self.ascending,

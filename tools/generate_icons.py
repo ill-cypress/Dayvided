@@ -257,6 +257,51 @@ def glyphs():
     return icons
 
 
+def controls():
+    icons = {}
+    for name, start, end in (("export", 15, 3), ("import", 3, 15)):
+        g = icons[name] = Glyph()
+        g.path((3, 14), (3, 19), (4, 20), (20, 20), (21, 19), (21, 14))
+        g.path((12, start), (12, end))
+        y = end + (start - end) * .38
+        g.path((7.5, y), (12, end), (16.5, y))
+
+    g = icons["table"] = Glyph()
+    g.box(2.5, 4, 21.5, 20)
+    g.path((3, 9.5), (21, 9.5))
+    g.path((3, 15), (21, 15))
+    g.path((10, 10), (10, 20))
+
+    g = icons["backup"] = Glyph()
+    g.box(2, 4, 22, 9, 1.2)
+    g.box(4, 9, 20, 21, 1.4)
+    g.path((10, 13), (14, 13))
+
+    g = icons["refresh"] = Glyph()
+    for sign in (1, -1):
+        g.path(*[(12+sign*x, 12+sign*y) for x, y in
+                 [(-9, -2), (-8, -5), (-6, -7), (-3, -8.5), (0, -9),
+                  (3, -8.5), (6, -7), (9, -4)]])
+        g.path((12+4*sign, 12-4*sign), (12+9*sign, 12-4*sign), (12+9*sign, 12-9*sign))
+
+    g = icons["folder"] = Glyph()
+    g.path((2, 18), (2, 5), (3.5, 3.5), (9, 3.5), (12, 7), (20, 7),
+           (22, 9), (22, 18), (20, 20), (4, 20), (2, 18))
+
+    g = icons["info"] = Glyph()
+    g.ring(12, 12, 9.5)
+    g.dot(12, 8, 1.15)
+    g.path((12, 12), (12, 16.5))
+
+    g = icons["calendar"] = Glyph()
+    g.box(3, 5, 21, 21)
+    g.path((3, 10), (21, 10))
+    for x in (8, 16):
+        g.path((x, 3), (x, 7))
+    g.path((8, 15), (11, 15))
+    return icons
+
+
 def preview(icons):
     rows = (len(icons)+4)//5
     sheet = Image.new("RGB", (5*190, rows*86), "white")
@@ -281,5 +326,8 @@ if __name__ == "__main__":
     DEST.mkdir(exist_ok=True, parents=True)
     for name, glyph in icons.items():
         glyph.image().save(DEST / f"{name}.png", optimize=True)
+    (DEST / "ui").mkdir(exist_ok=True)
+    for name, glyph in controls().items():
+        glyph.image().save(DEST / "ui" / f"{name}.png", optimize=True)
     if args.preview:
         preview(icons)

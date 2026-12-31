@@ -65,7 +65,12 @@ class Artwork:
         return text[:lo] + "…"
 
     def icon(self, name, size, color=None):
-        filename = ICON_MAP.get(name, DEFAULT_ICON)
+        return self._image(ICON_MAP.get(name, DEFAULT_ICON), size, color)
+
+    def symbol(self, name, size, color=MUTED):
+        return self._image(f"ui/{name}", size, color)
+
+    def _image(self, filename, size, color):
         key = filename, size, color
         if key not in self.images:
             try:
@@ -103,11 +108,13 @@ def frame(parent, bg=None, **kwargs):
 
 class Button(tk.Canvas):
     def __init__(self, parent, text, command, width=100, height=36, kind="outline",
-                 size=14, image=None, **kw):
+                 size=14, image=None, *, dropdown=False, symbol=None, **kw):
         super().__init__(parent, width=px(width), height=px(height), bg=parent["bg"],
                          highlightthickness=0, bd=0, cursor="hand2", takefocus=1, **kw)
         self.text, self.command, self.kind = text, command, kind
         self.image, self.size = image, size
+        self.dropdown, self.symbol = dropdown, symbol
+        self.expanded = False
         self.hover = False
         self.bind("<Configure>", self.draw)
         self.bind("<FocusIn>", self.draw)
@@ -117,6 +124,8 @@ class Button(tk.Canvas):
         self.bind("<ButtonRelease-1>", self._release)
         self.bind("<Return>", self.invoke)
         self.bind("<space>", self.invoke)
+        if dropdown:
+            self.bind("<Down>", self.invoke)
 
     def _hover(self, active):
         self.hover = active
@@ -142,12 +151,27 @@ class Button(tk.Canvas):
             "danger": ("#FDEAE7" if self.hover else self["bg"], RED, ""),
             "plain": (TINT if self.hover else self["bg"], GREEN, ""),
         }[self.kind]
-        if self.tk.call("focus") == str(self):
+        if self.expanded:
+            fill, fg, edge = TINT, DARK, GREEN
+        elif self.focus_get() is self:
             edge = "#55BAAA"
         rounded(self, 1, 1, w-1, h-1, px(9), fill, edge)
         if self.image:
             self.create_image(w/2, h/2-px(10), image=self.image)
-        self.create_text(w/2, h/2 + (px(19) if self.image else 0), text=self.text,
+        x = w/2
+        if self.dropdown:
+            x -= px(10)
+            cx, cy = w-px(18), h/2
+            dy = px(2) * (-1 if self.expanded else 1)
+            self.create_line(cx-px(4), cy-dy, cx, cy+dy, cx+px(4), cy-dy,
+                             width=px(1.5), fill=fg, capstyle="round", joinstyle="round")
+        elif self.symbol:
+            x += px(12)
+            art = self.winfo_toplevel().art
+            icon = art.symbol(self.symbol, 17, GREEN if self.hover else MUTED)
+            self.create_image(x-px(16)-art.measure(font(self.size), self.text)/2,
+                              h/2, image=icon)
+        self.create_text(x, h/2 + (px(19) if self.image else 0), text=self.text,
                          font=font(self.size, self.kind in ("primary", "light")), fill=fg)
 
 
@@ -181,7 +205,7 @@ class Field(tk.Canvas):
         if w < px(50):
             return
         self.delete("box")
-        focus = self.tk.call("focus") == str(self.entry)
+        focus = self.focus_get() is self.entry
         rounded(self, 1, 1, w-1, h-1, px(9), WHITE, GREEN if focus else BORDER, tags="box")
         self.itemconfigure(self.window, width=w-self.left-px(30 if self.search else 10))
         if self.search:
@@ -206,6 +230,7 @@ class Dialog(tk.Toplevel):
         self.configure(bg=WHITE)
         self.transient(master.winfo_toplevel())
         self.previous = self.grab_current()
+        self.previous_focus = master.focus_get()
         self.bind("<Escape>", lambda _: self.destroy())
 
     def show(self, width, height, resizable=False):
@@ -221,6 +246,8 @@ class Dialog(tk.Toplevel):
         self.focus_set()
 
     def destroy(self):
+        if self.previous_focus and self.previous_focus.winfo_exists():
+            self.previous_focus.focus_set()
         super().destroy()
         if self.previous and self.previous.winfo_exists():
             self.previous.grab_set()

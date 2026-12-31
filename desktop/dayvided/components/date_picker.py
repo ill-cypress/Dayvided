@@ -12,14 +12,14 @@ class DatePicker(Button):
     def __init__(self, parent, value, command, width=142):
         self.value = value or date.today().isoformat()
         self.changed = command
-        super().__init__(parent, self.value + "   ▾", self.open, width, 38)
+        super().__init__(parent, self.value, self.open, width, 38, size=13, symbol="calendar")
 
     def open(self):
         Calendar(self, date.fromisoformat(self.value), self.select)
 
     def select(self, day):
         self.value = day.isoformat()
-        self.text = self.value + "   ▾"
+        self.text = self.value
         self.draw()
         self.changed()
 

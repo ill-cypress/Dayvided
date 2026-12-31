@@ -41,6 +41,118 @@ class WindowTest(TempLedger):
         self.app.update()
         return form
 
+    def open_menu(self, button):
+        button.invoke()
+        self.app.update()
+        self.assertTrue(button.expanded)
+        menu = self.app.grab_current()
+        self.assertIsNotNone(menu)
+        return menu
+
+    def test_sort_menu_keyboard_and_focus(self):
+        app = self.app
+        app.field.entry.focus_force()
+        app.query.set("镜头")
+        app.update()
+        menu = self.open_menu(app.sort_button)
+        self.assertEqual(menu.items[menu.selected].hint, "升序")
+        menu.event_generate("<Escape>")
+        app.update()
+        self.assertEqual(app.query.get(), "镜头")
+        self.assertFalse(app.sort_button.expanded)
+        self.assertIs(app.focus_get(), app.field.entry)
+        menu = self.open_menu(app.sort_button)
+        for key in ("Home", "Down", "Return"):
+            menu.event_generate(f"<{key}>")
+        app.update()
+        self.assertEqual(app.order, "购买价格")
+        self.assertTrue(app.ascending)
+        menu = self.open_menu(app.sort_button)
+        y = menu.tops[menu.selected] + menu.step//2
+        for event in ("Motion", "ButtonPress-1", "ButtonRelease-1"):
+            menu.panel.event_generate(f"<{event}>", x=px(55), y=y)
+        self.assertFalse(app.ascending)
+        self.assertIsNone(app.grab_current())
+
+    def test_data_menu_dispatch_and_dismiss(self):
+        app = self.app
+        app.focus_force()
+        app.update()
+        with patch.object(app, "export") as export:
+            menu = self.open_menu(app.data_button)
+            csv = next(i for i, row in enumerate(menu.items) if row.hint == "CSV")
+            y = menu.tops[csv] + menu.step//2
+            menu.panel.event_generate("<ButtonPress-1>", x=px(70), y=y)
+            menu.panel.event_generate("<ButtonRelease-1>", x=-20, y=y)
+            export.assert_not_called()
+            self.assertIsNone(app.grab_current())
+            menu = self.open_menu(app.data_button)
+            for event in ("ButtonPress-1", "ButtonRelease-1"):
+                menu.panel.event_generate(f"<{event}>", x=px(70), y=y)
+            export.assert_called_once_with(False)
+            self.assertIsNone(app.grab_current())
+        with patch.object(app, "reload") as reload:
+            menu = self.open_menu(app.data_button)
+            menu.event_generate("<F5>")
+            reload.assert_called_once_with()
+            self.assertFalse(app.data_button.expanded)
+
+    def test_entry_switch_and_compact_form(self):
+        f = self.editor()
+        f.focus_force()
+        f.geometry(f"{px(564)}x{px(360)}")
+        f.name.set("镜头")
+        f.price.set("100")
+        f.add()
+        row = f.rows[0]
+        row.name.set("配件")
+        row.amount.set("20")
+        self.app.update()
+        self.assertEqual(row.remove_button.winfo_width(), px(32))
+        self.assertIn("120.00", f.preview["text"])
+        switch = row.switch
+        switch.event_generate("<Button-1>", x=px(76), y=px(15))
+        self.app.update()
+        self.assertIn("80.00", f.preview["text"])
+        switch.event_generate("<MouseWheel>", delta=120)
+        self.assertEqual(row.kind.get(), "收入")
+        switch.event_generate("<Left>")
+        self.assertEqual(row.kind.get(), "支出")
+        switch.event_generate("<space>")
+        f.retire_switch.invoke()
+        self.assertTrue(f.collect().is_retired)
+        f.save()
+        self.assertEqual(db.get_all_items()[0].additional_entries[0].type, "收入")
+
+    def test_invalid_amount_scrolls_to_first_error(self):
+        f = self.editor()
+        f.focus_force()
+        f.geometry(f"{px(564)}x{px(360)}")
+        f.name.set("镜头")
+        f.price.set("100")
+        for _ in range(8):
+            f.add()
+            f.rows[-1].name.set("配件")
+        self.app.update()
+        before = f.canvas.yview()[0]
+        f.save()
+        self.app.update()
+        field = f.rows[0].amount_field
+        self.assertIs(f.focus_get(), field.entry)
+        self.assertFalse(field.hint.winfo_ismapped())
+        self.assertLess(f.canvas.yview()[0], before)
+        top = field.winfo_rooty() - f.canvas.winfo_rooty()
+        self.assertGreaterEqual(top, 0)
+        self.assertLessEqual(top + field.winfo_height(), f.canvas.winfo_height())
+        # 手动滚走后再保存，同一个输入框不会再次触发 FocusIn。
+        f.canvas.yview_moveto(1)
+        self.app.update()
+        f.save()
+        self.app.update()
+        self.assertEqual(field.winfo_rooty() - f.canvas.winfo_rooty(), top)
+        self.assertFalse(db.get_all_items())
+        f.destroy()
+
     def test_brand_and_bundled_license(self):
         self.assertEqual(self.app.title(), "物有时 · Dayvided")
         self.app.about()

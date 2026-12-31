@@ -10,8 +10,8 @@ from tkinter import messagebox, ttk
 from dayvided import database
 from dayvided.components.date_picker import DatePicker
 from dayvided.components.theme import (
-    GREEN, INK, LINE, MUTED, RED, TEXT, TINT, WHITE, Button, Dialog,
-    Field, font, frame, label, px,
+    BG, BORDER, GREEN, INK, LINE, MUTED, RED, TEXT, TINT, WHITE, Button, Dialog,
+    Field, font, frame, label, px, rounded,
 )
 from dayvided.config import DEFAULT_ICON, ICON_MAP
 from dayvided.models import AdditionalEntry, Item, money, parse_amount
@@ -20,6 +20,19 @@ from dayvided.models import AdditionalEntry, Item, money, parse_amount
 def amount_text(value):
     """旧版允许两位以上的小数，打开表单时不截断这些金额。"""
     return format(value, "f") if value.as_tuple().exponent < -2 else f"{value:.2f}"
+
+
+class FieldError(ValueError):
+    def __init__(self, message, widget):
+        super().__init__(message)
+        self.widget = widget
+
+
+def read_amount(field, title, previous):
+    try:
+        return parse_amount(field.var.get(), title, previous)
+    except ValueError as exc:
+        raise FieldError(str(exc), field.entry) from exc
 
 
 class IconPicker(Dialog):
@@ -82,6 +95,86 @@ class CostGoal(Dialog):
         super().destroy()
 
 
+class RetirementSwitch(Button):
+    def __init__(self, parent, variable, command):
+        self.variable = variable
+        super().__init__(parent, "已退役", command, 98, 24)
+
+    def invoke(self, event=None):
+        self.variable.set(not self.variable.get())
+        self.command()
+        return "break"
+
+    def draw(self, event=None):
+        if self.winfo_width() < 3:
+            return
+        self.delete("all")
+        enabled = self.variable.get()
+        y = self.winfo_height()/2
+        edge = GREEN if self.focus_get() is self or self.hover else ""
+        rounded(self, 1, y-px(9), px(34), y+px(9), px(18), GREEN if enabled else BORDER, edge)
+        x, r = px(25 if enabled else 10), px(6.5)
+        self.create_oval(x-r, y-r, x+r, y+r, fill=WHITE, outline="")
+        self.create_text(px(41), y, text=self.text, anchor="w", font=font(13, True), fill=TEXT)
+
+
+class EntryKind(tk.Canvas):
+    """两个选项始终可见，滚轮只用于滚动表单。"""
+    choices = ("支出", "收入")
+
+    def __init__(self, parent, variable):
+        super().__init__(parent, width=px(104), height=px(38), bg=WHITE, bd=0,
+                         highlightthickness=0, takefocus=1, cursor="hand2")
+        self.variable = variable
+        self.hover = None
+        self.trace = variable.trace_add("write", self.draw)
+        for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
+            self.bind(event, self.draw)
+        self.bind("<Motion>", self._hover)
+        self.bind("<Leave>", self._hover)
+        self.bind("<Button-1>", self._click)
+        self.bind("<Left>", lambda _: self._choose(0))
+        self.bind("<Right>", lambda _: self._choose(1))
+        for key in ("space", "Return"):
+            self.bind(f"<{key}>", lambda _: self._choose(int(self.variable.get() == "支出")))
+
+    def destroy(self):
+        self.variable.trace_remove("write", self.trace)
+        super().destroy()
+
+    def _hover(self, event):
+        index = None if event.type == tk.EventType.Leave else int(event.x >= self.winfo_width()/2)
+        if self.hover != index:
+            self.hover = index
+            self.draw()
+
+    def _click(self, event):
+        self.focus_set()
+        self._choose(int(event.x >= self.winfo_width()/2))
+
+    def _choose(self, index):
+        if self.variable.get() != self.choices[index]:
+            self.variable.set(self.choices[index])
+        return "break"
+
+    def draw(self, *_):
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < px(40):
+            return
+        self.delete("all")
+        edge = GREEN if self.focus_get() is self else LINE
+        rounded(self, 1, 1, w-1, h-1, px(9), BG, edge)
+        for i, name in enumerate(self.choices):
+            selected = name == self.variable.get()
+            x = w/2*i
+            color = MUTED
+            if selected or self.hover == i:
+                fill, color = ("#FCE8D8", "#994915") if i == 0 else ("#D5F2E8", GREEN)
+                rounded(self, x+px(3), px(4), x+w/2-px(3), h-px(4), px(7),
+                        fill if selected else WHITE)
+            self.create_text(x+w/4, h/2, text=name, font=font(13, selected), fill=color)
+
+
 class EntryRow(tk.Frame):
     def __init__(self, form, original):
         super().__init__(form.entries, bg=WHITE)
@@ -89,16 +182,16 @@ class EntryRow(tk.Frame):
         self.name = tk.StringVar(self, self.original.name)
         self.amount = tk.StringVar(self, amount_text(original.amount) if original else "")
         self.kind = tk.StringVar(self, self.original.type)
-        self.field = Field(self, self.name, width=130, hint="如维修、转卖")
+        self.field = Field(self, self.name, width=80, hint="如维修、转卖")
         self.field.pack(side="left", fill="x", expand=True)
-        kind = ttk.Combobox(self, textvariable=self.kind, state="readonly", values=["支出", "收入"],
-                            width=5, font=font(14))
-        kind.pack(side="left", padx=px(7), ipady=px(5))
-        kind.bind("<MouseWheel>", form._wheel)
-        Field(self, self.amount, width=108, hint="金额（元）").pack(side="left")
+        self.switch = EntryKind(self, self.kind)
+        self.switch.pack(side="left", padx=px(7))
+        self.amount_field = Field(self, self.amount, width=102, hint="金额（元）")
+        self.amount_field.pack(side="left")
         self.date = DatePicker(self, self.original.date, form.update_preview, 126)
         self.date.pack(side="left", padx=px(7))
-        Button(self, "×", lambda: form.remove(self), 32, 34, "danger", 20).pack(side="right")
+        self.remove_button = Button(self, "×", lambda: form.remove(self), 32, 34, "danger", 20)
+        self.remove_button.pack(side="right")
         self.traces = [(v, v.trace_add("write", form.update_preview))
                        for v in (self.name, self.amount, self.kind)]
 
@@ -109,8 +202,8 @@ class EntryRow(tk.Frame):
 
     def collect(self, index):
         if not self.name.get().strip():
-            raise ValueError(f"请填写第 {index} 笔附加项的名称")
-        amount = parse_amount(self.amount.get(), f"第 {index} 笔附加项", self.original.amount)
+            raise FieldError(f"请填写第 {index} 笔附加项的名称", self.field.entry)
+        amount = read_amount(self.amount_field, f"第 {index} 笔附加项", self.original.amount)
         return replace(self.original, name=self.name.get().strip(), type=self.kind.get(),
                        amount=amount, date=self.date.value)
 
@@ -134,7 +227,7 @@ class ItemForm(Dialog):
         self.bind("<Escape>", self.cancel)
         self.bind("<Control-s>", self.save)
         self.bind("<MouseWheel>", self._wheel)
-        self.bind("<FocusIn>", self._ensure_visible, add="+")
+        self.bind("<FocusIn>", lambda event: self._ensure_visible(event.widget), add="+")
         self.update_preview()
         self.show(620, 622, resizable=True)
         self.minsize(px(564), px(360))
@@ -193,10 +286,10 @@ class ItemForm(Dialog):
             fields.columnconfigure(i, weight=1, uniform="cols")
         for i, title in enumerate(("购买价格（元）", "购买日期")):
             label(fields, title, 13, TEXT, True).grid(row=0, column=i, sticky="w", pady=px(5))
-        tk.Checkbutton(fields, text="已退役", variable=self.retired, command=self._retirement,
-                       bg=WHITE, fg=TEXT, activebackground=WHITE, font=font(13, True), bd=0,
-                       cursor="hand2", highlightthickness=0).grid(row=0, column=2, sticky="w")
-        Field(fields, self.price, hint="0.00").grid(row=1, column=0, sticky="ew", padx=(0, px(10)))
+        self.retire_switch = RetirementSwitch(fields, self.retired, self._retirement)
+        self.retire_switch.grid(row=0, column=2, sticky="w")
+        self.price_field = Field(fields, self.price, hint="0.00")
+        self.price_field.grid(row=1, column=0, sticky="ew", padx=(0, px(10)))
         self.buy = DatePicker(fields, self.original.buy_date, self.update_preview)
         self.buy.grid(row=1, column=1, sticky="ew", padx=(0, px(10)))
         self.retire = DatePicker(fields, self.original.retire_date, self.update_preview)
@@ -229,16 +322,20 @@ class ItemForm(Dialog):
             self.canvas.yview_scroll(-3 if event.delta > 0 else 3, "units")
         return "break"
 
-    def _ensure_visible(self, event):
-        widget = event.widget
-        if not str(widget).startswith(str(self.body) + "."):
+    def _ensure_visible(self, widget):
+        # Tk 也向祖先容器发送 FocusIn，只需要滚动到实际获得焦点的控件。
+        if widget is not self.focus_get() or not str(widget).startswith(str(self.body) + "."):
             return
-        y = widget.winfo_rooty() - self.canvas.winfo_rooty()
+        if isinstance(widget.master, Field):
+            widget = widget.master
+        y = widget.winfo_rooty() - self.body.winfo_rooty() - self.canvas.canvasy(0)
         bottom = y+widget.winfo_height()-self.canvas.winfo_height()
         if y < 0 or bottom > 0:
-            self.canvas.yview_scroll((y if y < 0 else bottom)//px(12) + (-1 if y < 0 else 1), "units")
+            steps = int((y if y < 0 else bottom) / px(12))
+            self.canvas.yview_scroll(steps + (-1 if y < 0 else 1), "units")
 
     def _retirement(self):
+        self.retire_switch.draw()
         if self.retired.get():
             self.active.grid_remove()
             self.retire.grid()
@@ -281,8 +378,8 @@ class ItemForm(Dialog):
 
     def collect(self):
         if not self.name.get().strip():
-            raise ValueError("请填写物品名称")
-        price = parse_amount(self.price.get(), "购买价格", self.original.price)
+            raise FieldError("请填写物品名称", self.name_field.entry)
+        price = read_amount(self.price_field, "购买价格", self.original.price)
         item = replace(self.original, name=self.name.get().strip(), price=price,
                        image_type=self.image_type, buy_date=self.buy.value,
                        retire_date=self.retire.value if self.retired.get() else "",
@@ -309,8 +406,16 @@ class ItemForm(Dialog):
         self.attempted = True
         try:
             draft = self.collect()
-        except ValueError:
+        except ValueError as exc:
             self.update_preview()
+            if isinstance(exc, FieldError):
+                target = exc.widget
+            elif self.retired.get() and self.retire.value < self.buy.value:
+                target = self.retire
+            else:
+                return
+            target.focus_set()
+            self._ensure_visible(target)
             return
         try:
             key = draft.id
